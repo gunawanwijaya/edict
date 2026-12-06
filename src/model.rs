@@ -171,13 +171,28 @@ impl EdictStore {
             .map_err(|e| format!("EDICT_SCHEMA_ERROR: data.jsonl:1 invalid JSON: {e}"))?;
         let meta = parse_meta_line(&first_val, "data.jsonl")?;
 
-        // Verify local schema file exists if relative
+        // Verify local schema file exists if relative, jailed to the project root
         if meta.schema.starts_with('.') {
-            let schema_path = safe_shard_path(edict_dir, meta.schema.trim_start_matches("./"))?;
-            if !schema_path.is_file() {
-                return Err(format!(
+            let schema_path = edict_dir.join(&meta.schema);
+            let canon_schema = fs::canonicalize(&schema_path).map_err(|_| {
+                format!(
                     "EDICT_SCHEMA_ERROR: referenced local schema {} not found",
                     schema_path.display()
+                )
+            })?;
+            if !canon_schema.is_file() {
+                return Err(format!(
+                    "EDICT_SCHEMA_ERROR: referenced local schema {} is not a file",
+                    schema_path.display()
+                ));
+            }
+            if let Ok(canon_edict) = fs::canonicalize(edict_dir)
+                && let Some(project_root) = canon_edict.parent()
+                && !canon_schema.starts_with(project_root)
+            {
+                return Err(format!(
+                    "EDICT_SCHEMA_ERROR: schema path '{}' escapes project root",
+                    meta.schema
                 ));
             }
         }

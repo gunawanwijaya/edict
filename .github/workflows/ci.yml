@@ -1,0 +1,72 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  NO_COLOR: "1"
+
+jobs:
+  gate:
+    name: edict self-test (build, laws, clippy, unit, e2e)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache Cargo & target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Build release binary
+        run: |
+          echo "::group::cargo build --release"
+          cargo build --release
+          echo "::endgroup::"
+
+      - name: Self-test ./target/release/edict (positive + negative)
+        run: |
+          echo "::group::positive gate (laws, clippy, unit, e2e)"
+          ./target/release/edict --ci
+          echo "::endgroup::"
+
+          echo "::group::negative fail-closed check"
+          if ./target/release/edict --ci @ .edict-nonexistent; then
+            echo "ERROR: expected non-zero exit on missing edict dir" >&2
+            exit 1
+          fi
+          echo "PASS: negative case failed closed"
+          echo "::endgroup::"
+
+      - name: Generate SHA-256 checksum
+        run: |
+          sha256sum target/release/edict > target/release/edict.sha256
+          cat target/release/edict.sha256
+
+      - name: Upload release binary & checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: edict-linux-x86_64
+          path: |
+            target/release/edict
+            target/release/edict.sha256
+          retention-days: 14

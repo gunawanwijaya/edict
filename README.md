@@ -1,89 +1,67 @@
 # edict
 
-**Language-agnostic, zero-runtime-dependency, local-first repository governance, read-only gate runner, and MCP tool bridge.**
-
-`edict` replaces fragile prompt-only rules (`.cursorrules`, passive `AGENTS.md` prose) with a single static Rust binary that validates versioned positional JSONL policies (`.edict/data.jsonl`), enforces regex laws and read-only command gates in CI or Git hooks, and exposes declarative MCP tools to coding agents over `--stdio` or Streamable HTTP (`POST /mcp`).
-
-## Why `edict`?
-
-* **Plain-Text Git Source of Truth:** `.edict/data.jsonl` is line-diffable, shardable (`laws.jsonl`, `ratchets.jsonl`), and uses a single left-most integer toggle (`0` = off, `1` = on) so enabling or disabling any rule is a 1-character diff.
-* **Language-Agnostic Gates (`execFile`):** Plug in `cargo`, `go`, `pytest`, `make`, `php`, or shell scripts without runtime plugins or `node_modules`. Every gate is checked for availability before execution and verified read-only via VCS worktree snapshots (`git`, `jj`, `hg`, `svn`).
-* **Declarative MCP Tools:** Define `tool` rows directly in `.edict/data.jsonl`. `edict mcp` serves them over `--stdio` (with `POST /mcp` disabled) or Streamable HTTP `POST /mcp` (streaming uncolored NDJSON to `stdout` for `| jq` E2E pipelines).
-* **Offline & Zero-Bloat Observability:** Zero outbound HTTP calls in CI. Set `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` to stream OTLP/HTTP JSON traces and logs into `grafana/otel-lgtm` (Tempo, Loki, Prometheus, Pyroscope).
+Language-agnostic, local-first repository governance, read-only gate runner, and MCP tool bridge in a single zero-`unsafe` Rust binary.
 
 ## Quickstart
 
-### 1. Build & Bootstrap
+Bootstrap `.edict/` in any repository (non-destructive if `.edict/` already exists):
 
 ```sh
-cargo build --release
-./install.sh --use https://raw.githubusercontent.com/gunawanwijaya/edict/main/schemas/v0.json
+curl -fsSL https://raw.githubusercontent.com/gunawanwijaya/edict/main/install.sh | sh
 ```
 
-`install.sh` is strictly **non-destructive** (no `--force` flag): existing `.edict/schema.json` or `.edict/data.jsonl` files are skipped with a warning rather than overwritten.
-
-### 2. Run Read-Only Validation & Gates
+Run all active laws, ratchets, and read-only gates:
 
 ```sh
-edict                               # defaults to project='.' and dir='.edict' (ANSI color on TTY)
-edict ./path/to/repo @ .edict --ci  # plain text output (--ci, --no-color, or NO_COLOR=1)
+edict                 # defaults to: edict . @ .edict
+edict --ci            # deterministic CI output + non-zero exit on gate failure
 ```
 
-### 3. Start the MCP Server
+## MCP Server & Governance Workbench
+
+Start the local HTTP MCP server and classless web workbench (probes `127.0.0.1:4200..=4299` sequentially, avoiding OTLP `4317`/`4318`; override with `EDICT_MCP_PORT`):
 
 ```sh
-# Streamable HTTP mode: serves .edict/mcp/ on 127.0.0.1:4317 + POST /mcp (NDJSON on stdout)
 edict mcp | jq .
+```
 
-# Stdio JSON-RPC 2.0 mode (OpenCode / Claude Code / Cursor): POST /mcp returns 405
+Start in strict JSON-RPC 2.0 `--stdio` mode for MCP hosts (Claude Code, OpenCode, Cursor — `POST /mcp` is disabled and lifecycle NDJSON is routed to `stderr`):
+
+```sh
 edict mcp --stdio
 ```
 
-## `.edict/` Layout
+### Workbench Highlights (`.edict/mcp/`)
 
-```text
-<project>/.edict/
-├── schema.json          # Local JSON Schema (Draft 2020-12) downloaded via install.sh (or reference ../schemas/v0.json)
-├── data.jsonl           # Line 1: ["./schema.json"] (+ optional shard map)
-├── mcp/                 # User-editable static UI assets (index.html, index.css, index.js)
-└── .cache/              # Gitignored runtime state (handover reports, ephemeral port info)
-```
+- **Zero-build, classless `< 200 LOC` modules:** Semantic HTML `<template>` fragments (`templates.html` loaded via `DOMParser`), CSS `@layer` + `@scope` + `light-dark()` + `1lh` inline icons (`css/*.css`), and `// @ts-check` reactive signals (`index.js`, `js/*.js`).
+- **Persistent Canon Staging:** Flipping any IEC `◯ / |` switch stages surgical 1-byte `[1,` ↔ `[0,` edits in `localStorage` with an inline character-level diff preview. Refreshing the page preserves your draft; external disk edits are reconciled via FNV-1a fingerprints (`409 STALE_FINGERPRINT` protection on conflict).
+- **Hardened Localhost HTTP:** Serves `COOP`, `COEP`, `CORP`, `CSP`, and `X-Content-Type-Options: nosniff` on every response, and enforces `X-Edict-CSRF: 1` + `Sec-Fetch-Site` validation on `POST /api/save`.
+- **Keyboard-First Navigation:**
+  - `Ctrl+K` / `⌘K` or `/`: Focus live row filter (`Esc` clears/blurs)
+  - `↑` / `↓` or `Tab` / `Shift+Tab`: Step vertically through row switches (`Space` toggles)
+  - `Ctrl+Enter` / `⌘Enter`: Apply staged `.edict/` changes (Overview) or invoke `tools/call` (Agent Simulator)
+  - `Alt+1` / `Alt+2`: Switch Overview / Agent Simulator (`←` / `→` on focused tabs & theme radios)
+  - `Alt+C` / `Alt+R`: Toggle color-blind (`CVD`) palette / reload `.edict/`
 
-## Positional JSONL Format (`v0`)
+## `.edict/data.jsonl` Tuple Reference
 
-Line 1 declares the schema path/URI (relative paths are validated and jailed to the project root) and an optional shard map. Every subsequent line starts with `[toggle, kind, ...]`:
+Line 1 declares `[schema_path_or_url, optional_shards_map]`. Relative schema paths (e.g. `["../schemas/v0.json"]` or `["./schema.json"]`) are canonicalized and jailed inside the project root. Every subsequent record starts with `1` (active) or `0` (disabled):
 
 ```jsonl
-["../schemas/v0.json"]
-[1,"law","sec/no-unsafe","gate","^src/.*\\.rs$","^$","\\bunsafe\\b","Forbid unsafe Rust","Keep crate #![forbid(unsafe_code)]."]
-[1,"law","sec/gha-sha-pin","gate","^\\.github/workflows/.*\\.ya?ml$","^$","uses:\\s*[^\\n]+@(?:v[0-9]|main|master|latest)","Pin GitHub Actions to 40-char commit SHAs","Replace tag/branch refs with full commit SHAs."]
-[0,"law","style/no-dbg","advisory","^src/.*\\.rs$","^$","\\bdbg!\\s*\\(","No dbg! macros","Remove debug prints before release."]
-[1,"gate","rust-check",["make","check-rust"],120]
-[1,"tool","verify","Run all active laws, ratchets, and gates",{},["make","gate"]]
-[1,"ratchet","legacy-todo","src/main.rs",0]
-[1,"decision",1,"Bootstrap edict v0","Enforce dogfooding gates on day 1","Requires local cargo + sh","2026-12-06"]
+["./schema.json"]
+[1,"law","sec/no-eval","gate","^src/.*\\.js$","^$","\\beval\\s*\\(","Forbid eval()","Replace dynamic code evaluation."]
+[1,"gate","test-unit",["cargo","test"],120]
+[1,"ratchet","lines","src/main.rs",250]
+[1,"tool","verify","Run all active edict checks",{},["edict","--ci"]]
+[1,"decision",1,"Adopt edict governance","Keep laws and ADR history co-located in git","Requires edict binary in CI","2026-12-06"]
 ```
 
-## Local Observability (`grafana/otel-lgtm`)
+## Development & Observability
 
 ```sh
-make lgtm
-OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 make gate
+make gate     # Build release binary and run full self-dogfooding laws + Clippy + E2E suite
+make mcp      # Launch workbench on http://127.0.0.1:4200
+make lgtm     # Launch local Grafana LGTM + Pyroscope stack (ports 3000/4317/4318/4040)
 ```
 
-Open Grafana at `http://127.0.0.1:3000` (Pyroscope on `:4040`).
-
-## Development, CI & Self-Dogfooding
-
-`edict` enforces its own Rust and GitHub Actions security laws via `.edict/data.jsonl`, `Makefile`, and `.github/workflows/ci.yml` (SHA-pinned actions, Cargo caching, positive + negative `./target/release/edict --ci` self-tests, and SHA-256 release binary artifacts):
-
-```sh
-make help          # List all targets & flags
-make check-rust    # cargo clippy (-D warnings) + Rust unit tests
-make test-e2e      # POSIX shell E2E suite (CLI, laws, gates, worktree guard, stdio & HTTP MCP)
-make gate          # Build & run ./target/release/edict against this repository
-```
-
-## License
-
-MIT — see [LICENSE](./LICENSE).
+Set `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` (or `make gate OTEL=http://127.0.0.1:4318`) to emit OpenTelemetry spans for laws, gates, and MCP `tools/call` executions.

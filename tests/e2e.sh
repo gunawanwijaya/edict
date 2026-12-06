@@ -5,12 +5,15 @@ REPO_ROOT="$(pwd)"
 EDICT_BIN="${EDICT_BIN:-$REPO_ROOT/target/release/edict}"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/edict-e2e.XXXXXX")"
 HTTP_PID=""
+HTTP_PID2=""
 
 cleanup() {
-  if [ -n "$HTTP_PID" ]; then
-    kill "$HTTP_PID" 2>/dev/null || true
-    wait "$HTTP_PID" 2>/dev/null || true
-  fi
+  for pid in $HTTP_PID$HTTP_PID2; do
+    if [ -n "$pid" ]; then
+      kill "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+    fi
+  done
   rm -rf "$TMP_DIR"
 }
 trap cleanup EXIT INT TERM
@@ -26,15 +29,16 @@ pass() {
 
 [ -x "$EDICT_BIN" ] || fail "Binary not found or not executable: $EDICT_BIN"
 
-# 1. Non-destructive install.sh bootstrap + idempotent warning on second run
+# 1. Non-destructive install.sh bootstrap (schema + data.jsonl + starter .edict/mcp/ UI) & warning on second run
 PROJ="$TMP_DIR/proj"
 mkdir -p "$PROJ/src"
 (cd "$PROJ" && sh "$REPO_ROOT/install.sh" --use "file://$REPO_ROOT/schemas/v0.json" >/dev/null)
 [ -f "$PROJ/.edict/schema.json" ] || fail "install.sh did not create schema.json"
 [ -f "$PROJ/.edict/data.jsonl" ] || fail "install.sh did not create data.jsonl"
+[ -f "$PROJ/.edict/mcp/index.html" ] || fail "install.sh did not bootstrap .edict/mcp/index.html"
 SECOND_OUT="$(cd "$PROJ" && sh "$REPO_ROOT/install.sh" --use "file://$REPO_ROOT/schemas/v0.json")"
 echo "$SECOND_OUT" | grep -q "already exists" || fail "install.sh did not warn on existing files"
-pass "1. install.sh non-destructive bootstrap & warning"
+pass "1. install.sh non-destructive bootstrap (schema, data.jsonl, .edict/mcp/) & warning"
 
 # 2. Bare edict PASS on clean repo
 OUT="$("$EDICT_BIN" "$PROJ" @ .edict)"
@@ -90,19 +94,61 @@ echo "$STDIO_OUT" | grep -q '"ping-tool"' || fail "stdio tools/list failed"
 echo "$STDIO_OUT" | grep -q 'pong:ok' || fail "stdio tools/call failed"
 pass "5. edict mcp --stdio JSON-RPC round-trip"
 
-# 6. HTTP MCP server (GET /api/meta, GET /api/edict, POST /mcp + NDJSON stdout)
+# 6. HTTP MCP server: NDJSON listening event, sequential port step-up (4200 -> 4201+), POST /mcp & graceful SIGTERM
 HTTP_LOG="$TMP_DIR/http.ndjson"
 HTTP_ERR="$TMP_DIR/http.err"
 "$EDICT_BIN" mcp "$PROJ" @ .edict >"$HTTP_LOG" 2>"$HTTP_ERR" &
 HTTP_PID=$!
-sleep 0.4
-URL="$(sed -n 's/.*http:\/\/\([^/]*\)\/.*/http:\/\/\1/p' "$HTTP_ERR" | head -n 1)"
-[ -n "$URL" ] || fail "Failed to capture HTTP server URL from stderr: $(cat "$HTTP_ERR")"
+sleep 0.3
+
+URL="$(sed -n 's/.*"url":"\([^"]*\)\/".*/\1/p' "$HTTP_LOG" | head -n 1)"
+[ -n "$URL" ] || fail "Failed to capture NDJSON listening URL from stdout: $(cat "$HTTP_LOG") $(cat "$HTTP_ERR")"
+
+HTTP_LOG2="$TMP_DIR/http2.ndjson"
+"$EDICT_BIN" mcp "$PROJ" @ .edict >"$HTTP_LOG2" 2>/dev/null &
+HTTP_PID2=$!
+sleep 0.3
+URL2="$(sed -n 's/.*"url":"\([^"]*\)\/".*/\1/p' "$HTTP_LOG2" | head -n 1)"
+[ -n "$URL2" ] && [ "$URL2" != "$URL" ] || fail "Expected second MCP server on incremented port, got URL1=$URL URL2=$URL2"
+kill -TERM "$HTTP_PID2" 2>/dev/null || true
+wait "$HTTP_PID2" 2>/dev/null || true
+HTTP_PID2=""
+grep -q '"edict.mcp.stopped"' "$HTTP_LOG2" || fail "Expected graceful edict.mcp.stopped NDJSON event on SIGTERM"
+
 curl -fsS "$URL/api/meta" | grep -q '"mcp_http":true' || fail "GET /api/meta failed"
-curl -fsS "$URL/api/edict" | grep -q '"ping-tool"' || fail "GET /api/edict failed"
+EDICT_JSON="$(curl -fsS "$URL/api/edict")"
+echo "$EDICT_JSON" | grep -q '"ping-tool"' || fail "GET /api/edict failed"
 POST_OUT="$(curl -fsS -X POST "$URL/mcp" -d '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"ping-tool","arguments":{"msg":"http"}}}')"
 echo "$POST_OUT" | grep -q 'pong:http' || fail "POST /mcp failed: $POST_OUT"
 grep -q 'pong:http' "$HTTP_LOG" || fail "Expected POST /mcp NDJSON echoed to stdout"
-pass "6. edict mcp HTTP /api/meta, /api/edict & POST /mcp + NDJSON stdout"
+pass "6. edict mcp HTTP NDJSON lifecycle, 4200+ port step-up, /api/* & graceful SIGTERM"
 
-echo "ALL 6 E2E SUITES PASSED"
+# 7. Security headers (COOP/COEP/CORP/CSP), CSRF 403 guard, atomic POST /api/save & 409 stale-fingerprint guard
+HEADERS="$(curl -fsSI "$URL/")"
+echo "$HEADERS" | grep -iq "cross-origin-opener-policy: same-origin" || fail "Missing COOP header"
+echo "$HEADERS" | grep -iq "cross-origin-embedder-policy: require-corp" || fail "Missing COEP header"
+echo "$HEADERS" | grep -iq "cross-origin-resource-policy: same-origin" || fail "Missing CORP header"
+
+FP="$(echo "$EDICT_JSON" | sed -n 's/.*"fingerprint":"\([0-9a-f]*\)".*/\1/p')"
+[ -n "$FP" ] || fail "Missing fingerprint in /api/edict: $EDICT_JSON"
+
+CSRF_CODE="$(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL/api/save" \
+  -H 'Content-Type: application/json' \
+  -d "{\"fingerprint\":\"$FP\",\"edits\":[{\"source\":\"data.jsonl\",\"line\":2,\"toggle\":0}]}")"
+[ "$CSRF_CODE" = "403" ] || fail "Expected 403 without X-Edict-CSRF header, got $CSRF_CODE"
+
+SAVE_CODE="$(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL/api/save" \
+  -H 'Content-Type: application/json' \
+  -H 'X-Edict-CSRF: 1' \
+  -d "{\"fingerprint\":\"$FP\",\"edits\":[{\"source\":\"data.jsonl\",\"line\":2,\"toggle\":0}]}")"
+[ "$SAVE_CODE" = "200" ] || fail "Expected 200 on valid POST /api/save, got $SAVE_CODE"
+grep -q '^\[0,"tool","ping-tool"' "$PROJ/.edict/data.jsonl" || fail "POST /api/save did not flip line 2 toggle to 0"
+
+STALE_CODE="$(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL/api/save" \
+  -H 'Content-Type: application/json' \
+  -H 'X-Edict-CSRF: 1' \
+  -d "{\"fingerprint\":\"$FP\",\"edits\":[{\"source\":\"data.jsonl\",\"line\":2,\"toggle\":1}]}")"
+[ "$STALE_CODE" = "409" ] || fail "Expected 409 STALE_FINGERPRINT on replayed fingerprint, got $STALE_CODE"
+pass "7. COOP/COEP/CORP headers, 403 CSRF guard, 200 surgical save & 409 stale-fingerprint guard"
+
+echo "ALL 7 E2E SUITES PASSED"

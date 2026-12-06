@@ -15,7 +15,7 @@ indent_size = 4
 [*.rs]
 max_line_length = 100
 
-[*.{toml,yml,yaml,json,sh}]
+[*.{toml,yml,yaml,json,sh,js,css}]
 indent_size = 2
 
 [*.md]

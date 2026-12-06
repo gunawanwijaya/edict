@@ -1,4 +1,4 @@
-use crate::gate::{run_all_gates, VcsKind};
+use crate::gate::{VcsKind, run_all_gates};
 use crate::mcp::handle_jsonrpc;
 use crate::model::{EdictStore, LawMode};
 use crate::otel::OtelClient;
@@ -40,7 +40,6 @@ fn parses_metadata_shards_and_rejects_traversal() {
     assert_eq!(store.laws[1].toggle, 0);
     assert_eq!(store.tools.len(), 1);
 
-    // Path traversal shard must fail closed
     fs::write(
         dir.join(".edict/data.jsonl"),
         "[\"./schema.json\",{\"law\":\"../outside.jsonl\"}]\n",
@@ -61,6 +60,40 @@ fn rejects_invalid_arity_and_zero_timeout() {
     .expect("write bad gate");
     let err = EdictStore::load(&dir.join(".edict")).expect_err("must reject timeout=0");
     assert!(err.contains("timeout must be >= 1"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn enforces_laws_on_dotdirs_without_self_scanning_canon() {
+    let dir = temp_dir("dotdirs");
+    fs::create_dir_all(dir.join(".github/workflows")).expect("mkdir workflows");
+    fs::create_dir_all(dir.join(".edict/mcp")).expect("mkdir mcp");
+    fs::write(
+        dir.join(".github/workflows/ci.yml"),
+        "uses: actions/checkout@v4\n",
+    )
+    .expect("write workflow");
+    fs::write(
+        dir.join(".edict/mcp/index.html"),
+        "<div class=\"forbidden\"></div>\n",
+    )
+    .expect("write ui html");
+    fs::write(
+        dir.join(".edict/data.jsonl"),
+        "[\"./schema.json\"]\n\
+         [1,\"law\",\"sec/pin\",\"gate\",\"^\\\\.github/.*\",\"^$\",\"@v[0-9]+\",\"Pin SHA\",\"Use 40-hex SHA\"]\n\
+         [1,\"law\",\"ui/classless\",\"gate\",\"^\\\\.edict/mcp/.*\\\\.html$\",\"^$\",\"\\\\sclass=\",\"No class\",\"Classless\"]\n\
+         [1,\"law\",\"broad/no-token\",\"gate\",\".*\",\"^$\",\"FORBIDDEN_CANON_TOKEN\",\"Broad\",\"Never scan data.jsonl\"]\n",
+    )
+    .expect("write data");
+
+    let store = EdictStore::load(&dir.join(".edict")).expect("load store");
+    let otel = OtelClient::from_env();
+    let v = run_all_gates(&dir, &store, &otel);
+    assert!(!v.ok);
+    assert!(v.errors.iter().any(|e| e.contains("law/sec/pin")));
+    assert!(v.errors.iter().any(|e| e.contains("law/ui/classless")));
+    assert!(!v.errors.iter().any(|e| e.contains("law/broad/no-token")));
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -87,7 +120,6 @@ fn enforces_laws_ratchets_and_missing_gate_preflight() {
     assert!(!v.errors.iter().any(|e| e.contains("disabled/rule")));
     assert_eq!(VcsKind::detect(&dir), VcsKind::None);
 
-    // Missing gate binary fails pre-flight immediately
     fs::write(
         dir.join(".edict/data.jsonl"),
         "[\"./schema.json\"]\n[1,\"gate\",\"ghost\",[\"definitely_missing_binary_xyz\"],5]\n",

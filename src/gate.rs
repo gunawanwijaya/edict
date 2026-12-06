@@ -1,5 +1,5 @@
 use crate::model::{EdictStore, LawMode};
-use crate::otel::{timestamp_ns, OtelClient};
+use crate::otel::{OtelClient, timestamp_ns};
 use ignore::WalkBuilder;
 use regex::Regex;
 use serde_json::json;
@@ -97,7 +97,7 @@ pub fn run_all_gates(project: &Path, store: &EdictStore, otel: &OtelClient) -> V
         return Verdict { ok: false, errors, advisories };
     }
 
-    // 2. Compile & run active laws
+    // 2. Compile & run active laws (including .github/ and .edict/mcp/, excluding VCS & .edict canon/cache)
     let mut compiled_laws = Vec::new();
     for law in store.laws.iter().filter(|l| l.toggle != 0 && !l.pattern.is_empty()) {
         match (
@@ -106,23 +106,42 @@ pub fn run_all_gates(project: &Path, store: &EdictStore, otel: &OtelClient) -> V
             Regex::new(&law.pattern),
         ) {
             (Ok(inc), Ok(exc), Ok(pat)) => compiled_laws.push((law, inc, exc, pat)),
-            _ => errors.push(format!("LAW_REGEX_INVALID [{}]: check include/exclude/pattern", law.id)),
+            _ => errors.push(format!(
+                "LAW_REGEX_INVALID [{}]: check include/exclude/pattern",
+                law.id
+            )),
         }
     }
 
     if !compiled_laws.is_empty() {
-        for entry in WalkBuilder::new(project).hidden(true).build().flatten() {
-            if !entry.file_type().map(|ft| ft.is_file()).unwrap_or(false) {
+        let walker = WalkBuilder::new(project)
+            .hidden(false)
+            .filter_entry(|e| {
+                !matches!(
+                    e.file_name().to_str(),
+                    Some(".git" | ".jj" | ".hg" | ".svn")
+                )
+            })
+            .build();
+
+        for entry in walker.flatten() {
+            if !entry.file_type().is_some_and(|ft| ft.is_file()) {
                 continue;
             }
-            let Ok(rel) = entry.path().strip_prefix(project) else { continue };
+            let Ok(rel) = entry.path().strip_prefix(project) else {
+                continue;
+            };
             let rel_str = rel.to_string_lossy().replace('\\', "/");
-            if rel_str.starts_with(".edict/") {
+            if rel_str.starts_with(".edict/") && !rel_str.starts_with(".edict/mcp/") {
                 continue;
             }
-            let Ok(text) = fs::read_to_string(entry.path()) else { continue };
+            let Ok(text) = fs::read_to_string(entry.path()) else {
+                continue;
+            };
             for (law, inc, exc, pat) in &compiled_laws {
-                if !inc.is_match(&rel_str) || (!law.exclude.is_empty() && law.exclude != "^$" && exc.is_match(&rel_str)) {
+                if !inc.is_match(&rel_str)
+                    || (!law.exclude.is_empty() && law.exclude != "^$" && exc.is_match(&rel_str))
+                {
                     continue;
                 }
                 if let Some(m) = pat.find(&text) {
@@ -197,7 +216,10 @@ pub fn run_all_gates(project: &Path, store: &EdictStore, otel: &OtelClient) -> V
 
     let after = vcs.status_snapshot(project);
     if vcs != VcsKind::None && before != after {
-        errors.push("GATE_MUTATED_WORKTREE: a read-only gate modified files in the working tree".to_string());
+        errors.push(
+            "GATE_MUTATED_WORKTREE: a read-only gate modified files in the working tree"
+                .to_string(),
+        );
     }
 
     let ok = errors.is_empty();

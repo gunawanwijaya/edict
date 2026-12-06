@@ -31,11 +31,16 @@ test-e2e: build ## Run POSIX shell E2E test suite (isolated temp repos)
 gate: build ## Run edict dogfooding gate against this repository
 	@OTEL_EXPORTER_OTLP_ENDPOINT="$(OTEL)" "$(BIN)" "$(PROJECT)" @ "$(EDICT)"
 
-mcp: build ## Start HTTP MCP server (POST /mcp + .edict/mcp/ static UI)
+mcp: build ## Start HTTP MCP server on 127.0.0.1:4200+ (POST /mcp + .edict/mcp/ UI)
 	@OTEL_EXPORTER_OTLP_ENDPOINT="$(OTEL)" "$(BIN)" mcp "$(PROJECT)" @ "$(EDICT)"
 
 mcp-stdio: build ## Start stdio JSON-RPC 2.0 MCP server (POST /mcp disabled)
-	@OTEL_EXPORTER_OTLP_ENDPOINT="$(OTEL)" "$(BIN)" mcp "$(PROJECT)" @ "$(EDICT)" --stdio  lgtm: ## Launch local Grafana LGTM + Pyroscope stack with provisioned dashboard @docker run --rm \   -p 3000:3000 -p 4317:4317 -p 4318:4318 -p 4040:4040 \   -v "$$PWD/observability/edict-dashboard.json:/otel-lgtm/grafana/conf/provisioning/dashboards/edict.json:ro" \
+	@OTEL_EXPORTER_OTLP_ENDPOINT="$(OTEL)" "$(BIN)" mcp "$(PROJECT)" @ "$(EDICT)" --stdio
+
+lgtm: ## Launch local Grafana LGTM + Pyroscope stack with provisioned dashboard
+	@docker run --rm \
+	  -p 3000:3000 -p 4317:4317 -p 4318:4318 -p 4040:4040 \
+	  -v "$$PWD/observability/edict-dashboard.json:/otel-lgtm/grafana/conf/provisioning/dashboards/edict.json:ro" \
 	  grafana/otel-lgtm
 
 clean: ## Remove Cargo build artifacts and .edict/.cache

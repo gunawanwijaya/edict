@@ -1,0 +1,29 @@
+{
+  "title": "Edict — Governance, MCP & Profiling",
+  "uid": "edict-lgtmp",
+  "schemaVersion": 39,
+  "refresh": "5s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "traces",
+      "title": "Edict CI & MCP Tool Traces (Tempo)",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 0 },
+      "targets": [{ "queryType": "traceqlSearch", "filters": [{ "tag": "service.name", "operator": "=", "value": ["edict"] }] }]
+    },
+    {
+      "id": 2,
+      "type": "logs",
+      "title": "Edict Gate & Tool Logs (Loki)",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 0 },
+      "targets": [{ "expr": "{service_name=\"edict\"}" }]
+    },
+    {
+      "id": 3,
+      "type": "flamegraph",
+      "title": "Edict CPU Flamegraph (Pyroscope)",
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 9 },
+      "targets": [{ "profileTypeId": "process_cpu:cpu:nanoseconds:cpu:nanoseconds", "labelSelector": "{service_name=\"edict\"}" }]
+    }
+  ]
+}

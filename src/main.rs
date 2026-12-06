@@ -1,0 +1,121 @@
+#![forbid(unsafe_code)]
+
+mod gate;
+mod mcp;
+mod model;
+mod otel;
+#[cfg(test)]
+mod tests;
+
+use std::io::{self, IsTerminal};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+struct CliArgs {
+    mcp: bool,
+    stdio: bool,
+    no_color: bool,
+    project: PathBuf,
+    edict_dir: PathBuf,
+}
+
+fn parse_args() -> Result<CliArgs, String> {
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let mut mcp = false;
+    let mut stdio = false;
+    let mut no_color = std::env::var_os("NO_COLOR").is_some();
+    let mut positional: Vec<String> = Vec::new();
+    let mut edict_rel = ".edict".to_string();
+
+    let mut i = 0;
+    while i < raw.len() {
+        match raw[i].as_str() {
+            "mcp" if i == 0 => mcp = true,
+            "--stdio" => stdio = true,
+            "--no-color" | "--ci" => no_color = true,
+            "@" => {
+                i += 1;
+                edict_rel = raw
+                    .get(i)
+                    .cloned()
+                    .ok_or_else(|| "Expected directory after '@'".to_string())?;
+            }
+            "-h" | "--help" => {
+                println!(
+                    "edict {}\n\nUsage:\n  edict [project] [@ .edict] [--ci|--no-color]\n  edict mcp [project] [@ .edict] [--stdio]",
+                    env!("CARGO_PKG_VERSION")
+                );
+                std::process::exit(0);
+            }
+            other => positional.push(other.to_string()),
+        }
+        i += 1;
+    }
+
+    let project = positional
+        .first()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let edict_dir = project.join(edict_rel);
+    Ok(CliArgs { mcp, stdio, no_color, project, edict_dir })
+}
+
+fn paint(enabled: bool, code: &str, text: &str) -> String {
+    if enabled {
+        format!("\x1b[{code}m{text}\x1b[0m")
+    } else {
+        text.to_string()
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = match parse_args() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+
+    if cli.mcp {
+        return match mcp::run_mcp(&cli.project, &cli.edict_dir, cli.stdio) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
+    let color_out = !cli.no_color && io::stdout().is_terminal();
+    let color_err = !cli.no_color && io::stderr().is_terminal();
+
+    let store = match model::EdictStore::load(&cli.edict_dir) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("{} {e}", paint(color_err, "1;31", "[ERROR]"));
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let otel = otel::OtelClient::from_env();
+    let verdict = gate::run_all_gates(&cli.project, &store, &otel);
+    for a in &verdict.advisories {
+        eprintln!("{} {a}", paint(color_err, "33", "[ADVISORY]"));
+    }
+    if !verdict.ok {
+        for err in &verdict.errors {
+            eprintln!("{} {err}", paint(color_err, "1;31", "[FAIL]"));
+        }
+        return ExitCode::FAILURE;
+    }
+
+    println!(
+        "{} ({} laws, {} gates, {} ratchets)",
+        paint(color_out, "1;32", "[edict] PASS"),
+        store.laws.iter().filter(|l| l.toggle != 0).count(),
+        store.gates.iter().filter(|g| g.toggle != 0).count(),
+        store.ratchets.iter().filter(|r| r.toggle != 0).count()
+    );
+    ExitCode::SUCCESS
+}

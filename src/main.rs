@@ -57,7 +57,13 @@ fn parse_args() -> Result<CliArgs, String> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
     let edict_dir = project.join(edict_rel);
-    Ok(CliArgs { mcp, stdio, no_color, project, edict_dir })
+    Ok(CliArgs {
+        mcp,
+        stdio,
+        no_color,
+        project,
+        edict_dir,
+    })
 }
 
 fn paint(enabled: bool, code: &str, text: &str) -> String {

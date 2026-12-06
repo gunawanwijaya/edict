@@ -98,8 +98,12 @@ pub struct EdictStore {
 fn safe_shard_path(edict_dir: &Path, rel: &str) -> Result<PathBuf, String> {
     let p = Path::new(rel);
     if p.is_absolute()
-        || p.components()
-            .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+        || p.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
     {
         return Err(format!("EDICT_SCHEMA_ERROR: illegal shard path '{rel}'"));
     }
@@ -144,14 +148,15 @@ fn parse_str_vec(arr: &[Value], idx: usize, loc: &str) -> Result<Vec<String>, St
         .and_then(Value::as_array)
         .ok_or_else(|| format!("EDICT_SCHEMA_ERROR: {loc}[{idx}] must be string[]"))?;
     if list.is_empty() {
-        return Err(format!("EDICT_SCHEMA_ERROR: {loc}[{idx}] must be non-empty"));
+        return Err(format!(
+            "EDICT_SCHEMA_ERROR: {loc}[{idx}] must be non-empty"
+        ));
     }
     let mut out = Vec::with_capacity(list.len());
     for (i, v) in list.iter().enumerate() {
-        let s = v
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| format!("EDICT_SCHEMA_ERROR: {loc}[{idx}][{i}] must be non-empty string"))?;
+        let s = v.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
+            format!("EDICT_SCHEMA_ERROR: {loc}[{idx}][{i}] must be non-empty string")
+        })?;
         out.push(s.to_string());
     }
     Ok(out)
@@ -163,7 +168,10 @@ impl EdictStore {
         let raw = fs::read_to_string(&data_path)
             .map_err(|e| format!("EDICT_IO_ERROR: cannot read {}: {e}", data_path.display()))?;
 
-        let mut lines = raw.lines().enumerate().filter(|(_, l)| !l.trim().is_empty());
+        let mut lines = raw
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| !l.trim().is_empty());
         let (_, first_line) = lines
             .next()
             .ok_or_else(|| format!("EDICT_SCHEMA_ERROR: {} is empty", data_path.display()))?;
@@ -214,8 +222,9 @@ impl EdictStore {
         for shard_ref in meta.shards.values() {
             for rel in shard_ref.files() {
                 let p = safe_shard_path(edict_dir, rel)?;
-                let content = fs::read_to_string(&p)
-                    .map_err(|e| format!("EDICT_IO_ERROR: cannot read shard {}: {e}", p.display()))?;
+                let content = fs::read_to_string(&p).map_err(|e| {
+                    format!("EDICT_IO_ERROR: cannot read shard {}: {e}", p.display())
+                })?;
                 for (idx, line) in content.lines().enumerate() {
                     if !line.trim().is_empty() {
                         store.ingest_line(rel, idx + 1, line)?;
@@ -237,9 +246,9 @@ impl EdictStore {
         if arr.len() < 3 {
             return Err(format!("EDICT_SCHEMA_ERROR: {loc} too few columns"));
         }
-        let toggle = arr[0]
-            .as_i64()
-            .ok_or_else(|| format!("EDICT_SCHEMA_ERROR: {loc}[0] toggle must be integer (0=off)"))?;
+        let toggle = arr[0].as_i64().ok_or_else(|| {
+            format!("EDICT_SCHEMA_ERROR: {loc}[0] toggle must be integer (0=off)")
+        })?;
         let kind = parse_str(arr, 1, &loc)?;
 
         match kind.as_str() {
@@ -253,7 +262,7 @@ impl EdictStore {
                     other => {
                         return Err(format!(
                             "EDICT_SCHEMA_ERROR: {loc}[3] invalid law mode '{other}'"
-                        ))
+                        ));
                     }
                 };
                 self.laws.push(LawRow {
@@ -301,7 +310,9 @@ impl EdictStore {
             }
             "ratchet" => {
                 if arr.len() != 5 {
-                    return Err(format!("EDICT_SCHEMA_ERROR: {loc} ratchet requires 5 columns"));
+                    return Err(format!(
+                        "EDICT_SCHEMA_ERROR: {loc} ratchet requires 5 columns"
+                    ));
                 }
                 let max = arr[4]
                     .as_u64()
@@ -316,7 +327,9 @@ impl EdictStore {
             }
             "decision" => {
                 if arr.len() != 7 {
-                    return Err(format!("EDICT_SCHEMA_ERROR: {loc} decision requires 7 columns"));
+                    return Err(format!(
+                        "EDICT_SCHEMA_ERROR: {loc} decision requires 7 columns"
+                    ));
                 }
                 let seq = arr[2]
                     .as_u64()
@@ -333,7 +346,9 @@ impl EdictStore {
                 });
             }
             other => {
-                return Err(format!("EDICT_SCHEMA_ERROR: {loc} unknown row kind '{other}'"));
+                return Err(format!(
+                    "EDICT_SCHEMA_ERROR: {loc} unknown row kind '{other}'"
+                ));
             }
         }
 

@@ -1,29 +1,107 @@
 {
-  "title": "Edict — Governance, MCP & Profiling",
+  "title": "Edict — Governance, MCP, Web RUM & k6",
   "uid": "edict-lgtmp",
   "schemaVersion": 39,
   "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
   "panels": [
     {
       "id": 1,
-      "type": "traces",
-      "title": "Edict CI & MCP Tool Traces (Tempo)",
+      "type": "table",
+      "title": "Edict & Web RUM Traces (Tempo)",
+      "datasource": { "type": "tempo", "uid": "tempo" },
       "gridPos": { "h": 9, "w": 12, "x": 0, "y": 0 },
-      "targets": [{ "queryType": "traceqlSearch", "filters": [{ "tag": "service.name", "operator": "=", "value": ["edict"] }] }]
+      "options": { "showHeader": true, "cellHeight": "sm" },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "traceql",
+          "tableType": "traces",
+          "query": "{ resource.service.name =~ \"edict|edict-web\" }",
+          "limit": 25
+        }
+      ]
     },
     {
       "id": 2,
       "type": "logs",
-      "title": "Edict Gate & Tool Logs (Loki)",
+      "title": "Edict Gate & MCP Logs (Loki)",
+      "datasource": { "type": "loki", "uid": "loki" },
       "gridPos": { "h": 9, "w": 12, "x": 12, "y": 0 },
-      "targets": [{ "expr": "{service_name=\"edict\"}" }]
+      "options": { "showTime": true, "enableLogDetails": true, "sortOrder": "Descending" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{service_name=\"edict\"}"
+        }
+      ]
     },
     {
       "id": 3,
       "type": "flamegraph",
-      "title": "Edict CPU Flamegraph (Pyroscope)",
+      "title": "Edict Wall-Time Flamegraph (Pyroscope)",
+      "datasource": { "type": "grafana-pyroscope-datasource", "uid": "pyroscope" },
       "gridPos": { "h": 10, "w": 24, "x": 0, "y": 9 },
-      "targets": [{ "profileTypeId": "process_cpu:cpu:nanoseconds:cpu:nanoseconds", "labelSelector": "{service_name=\"edict\"}" }]
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "profile",
+          "profileTypeId": "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
+          "labelSelector": "{service_name=\"edict\"}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "logs",
+      "title": "Web Client RUM & JS Errors (edict-web)",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 19 },
+      "options": { "showTime": true, "enableLogDetails": true, "sortOrder": "Descending" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{service_name=\"edict-web\"}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "k6 Load Test — RPS (Left) & p95 Latency (Right)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 19 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "axisPlacement": "left",
+            "axisLabel": "Throughput (req/s)"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "p95 (ms)" },
+            "properties": [
+              { "id": "unit", "value": "ms" },
+              { "id": "custom.axisPlacement", "value": "right" },
+              { "id": "custom.axisLabel", "value": "Latency p95 (ms)" }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(k6_http_reqs_total[30s]))",
+          "legendFormat": "req/s"
+        },
+        {
+          "refId": "B",
+          "expr": "max(k6_http_req_duration_p95) * 1000",
+          "legendFormat": "p95 (ms)"
+        }
+      ]
     }
   ]
 }

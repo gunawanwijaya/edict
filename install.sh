@@ -46,13 +46,14 @@ else
     index.html \
     templates.html \
     index.js \
-    css/tokens.css \
-    css/layout.css \
     css/controls.css \
+    css/layout.css \
     css/panels.css \
-    js/dom.js \
-    js/diff.js \
+    css/tokens.css \
     js/api.js \
+    js/diff.js \
+    js/dom.js \
+    js/rum.js \
     js/state.js \
     js/views.js
   do

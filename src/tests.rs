@@ -101,7 +101,11 @@ fn enforces_laws_on_dotdirs_without_self_scanning_canon() {
 fn enforces_laws_ratchets_and_missing_gate_preflight() {
     let dir = temp_dir("gates");
     fs::create_dir_all(dir.join("src")).expect("mkdir src");
-    fs::write(dir.join("src/app.js"), "const x = eval('1+1');\n// FIXME FIXME\n").expect("write src");
+    fs::write(
+        dir.join("src/app.js"),
+        "const x = eval('1+1');\n// FIXME FIXME\n",
+    )
+    .expect("write src");
     fs::write(
         dir.join(".edict/data.jsonl"),
         "[\"./schema.json\"]\n\
@@ -153,7 +157,9 @@ fn mcp_jsonrpc_filters_disabled_tools_and_substitutes_args() {
         &otel,
     )
     .expect("list response");
-    let tools = list_resp["result"]["tools"].as_array().expect("tools array");
+    let tools = list_resp["result"]["tools"]
+        .as_array()
+        .expect("tools array");
     assert_eq!(tools.len(), 1);
     assert_eq!(tools[0]["name"], "greet");
 

@@ -94,12 +94,20 @@ pub fn run_all_gates(project: &Path, store: &EdictStore, otel: &OtelClient) -> V
     }
     if !errors.is_empty() {
         otel.emit_span("edict.ci", t0, timestamp_ns(), false, json!([]));
-        return Verdict { ok: false, errors, advisories };
+        return Verdict {
+            ok: false,
+            errors,
+            advisories,
+        };
     }
 
     // 2. Compile & run active laws (including .github/ and .edict/mcp/, excluding VCS & .edict canon/cache)
     let mut compiled_laws = Vec::new();
-    for law in store.laws.iter().filter(|l| l.toggle != 0 && !l.pattern.is_empty()) {
+    for law in store
+        .laws
+        .iter()
+        .filter(|l| l.toggle != 0 && !l.pattern.is_empty())
+    {
         match (
             Regex::new(&law.include),
             Regex::new(&law.exclude),
@@ -224,8 +232,25 @@ pub fn run_all_gates(project: &Path, store: &EdictStore, otel: &OtelClient) -> V
 
     let ok = errors.is_empty();
     otel.emit_span("edict.ci", t0, timestamp_ns(), ok, json!([]));
-    if !ok {
+    for adv in &advisories {
+        otel.emit_log("WARN", adv);
+    }
+    if ok {
+        otel.emit_log(
+            "INFO",
+            &format!(
+                "PASS ({} laws, {} gates, {} ratchets)",
+                store.laws.iter().filter(|l| l.toggle != 0).count(),
+                store.gates.iter().filter(|g| g.toggle != 0).count(),
+                store.ratchets.iter().filter(|r| r.toggle != 0).count()
+            ),
+        );
+    } else {
         otel.emit_log("ERROR", &errors.join("\n"));
     }
-    Verdict { ok, errors, advisories }
+    Verdict {
+        ok,
+        errors,
+        advisories,
+    }
 }

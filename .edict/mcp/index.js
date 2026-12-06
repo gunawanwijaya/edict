@@ -3,6 +3,7 @@
 import { fetchEdict, fetchMeta, postRpc, postSave } from "./js/api.js";
 import { renderDiffHunk } from "./js/diff.js";
 import { h, loadTemplates, signal } from "./js/dom.js";
+import { initRum } from "./js/rum.js";
 import { THEME_ORDER, applyCvd, applyTheme, discardStaged, restoreSavedStaged, state, writeSavedStaged } from "./js/state.js";
 import { bindGlobalKeys, buildOverview, buildSim } from "./js/views.js";
 
@@ -188,6 +189,7 @@ export const edict = {
 
 const rootEl = document.getElementById("root");
 if (rootEl) {
+  initRum()
   loadTemplates()
     .then(() => { edict.mount(rootEl); return edict.load(); })
     .catch((err) => console.error("[edict] bootstrap failed:", err));

@@ -41,11 +41,17 @@ fn compute_fingerprint(edict_dir: &Path, store: &EdictStore) -> Result<String, S
             .map_err(|e| format!("EDICT_IO_ERROR: cannot read {f}: {e}"))?;
         loaded.push((f, raw));
     }
-    let refs: Vec<(&str, &str)> = loaded.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let refs: Vec<(&str, &str)> = loaded
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
     Ok(fnv1a_hex(&refs))
 }
 
-fn collect_kind_coords(store: &EdictStore, edict_dir: &Path) -> BTreeMap<String, Vec<(usize, String)>> {
+fn collect_kind_coords(
+    store: &EdictStore,
+    edict_dir: &Path,
+) -> BTreeMap<String, Vec<(usize, String)>> {
     let mut raw_text_by_file: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for f in shard_files(store) {
         if let Ok(content) = fs::read_to_string(edict_dir.join(&f)) {
@@ -157,7 +163,10 @@ fn flip_line_toggle(line: &str, next_toggle: u8) -> Result<String, String> {
     };
     let inner_ws = after_bracket.len() - after_bracket.trim_start().len();
     let after_ws = &after_bracket[inner_ws..];
-    let Some(tail) = after_ws.strip_prefix('0').or_else(|| after_ws.strip_prefix('1')) else {
+    let Some(tail) = after_ws
+        .strip_prefix('0')
+        .or_else(|| after_ws.strip_prefix('1'))
+    else {
         return Err("Target line does not start with [0, or [1, toggle".to_string());
     };
     if !tail.trim_start().starts_with(',') {
@@ -177,7 +186,10 @@ pub(super) fn handle_save(edict_dir: &Path, body: &str) -> (u16, Value) {
         Ok(v) => v,
         Err(e) => return (400, json!({ "error": format!("Invalid JSON: {e}") })),
     };
-    let expected_fp = payload.get("fingerprint").and_then(Value::as_str).unwrap_or("");
+    let expected_fp = payload
+        .get("fingerprint")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let Some(edits) = payload.get("edits").and_then(Value::as_array) else {
         return (400, json!({ "error": "Missing edits array" }));
     };
@@ -210,12 +222,21 @@ pub(super) fn handle_save(edict_dir: &Path, body: &str) -> (u16, Value) {
         let line = item.get("line").and_then(Value::as_u64).unwrap_or(0) as usize;
         let toggle = item.get("toggle").and_then(Value::as_u64).unwrap_or(99);
         if !allowed.iter().any(|f| f == src) || src.contains("..") || src.starts_with('/') {
-            return (403, json!({ "error": format!("Invalid shard source: {src}") }));
+            return (
+                403,
+                json!({ "error": format!("Invalid shard source: {src}") }),
+            );
         }
         if line < 1 || (toggle != 0 && toggle != 1) {
-            return (400, json!({ "error": format!("Invalid edit coordinates {src}:{line} -> {toggle}") }));
+            return (
+                400,
+                json!({ "error": format!("Invalid edit coordinates {src}:{line} -> {toggle}") }),
+            );
         }
-        per_file.entry(src.to_string()).or_default().insert(line, toggle as u8);
+        per_file
+            .entry(src.to_string())
+            .or_default()
+            .insert(line, toggle as u8);
     }
 
     let mut originals: BTreeMap<PathBuf, String> = BTreeMap::new();
@@ -233,7 +254,10 @@ pub(super) fn handle_save(edict_dir: &Path, body: &str) -> (u16, Value) {
         }
         for (&line_no, &next_toggle) in line_edits {
             if line_no == 0 || line_no > lines.len() {
-                return (400, json!({ "error": format!("Line {line_no} out of range in {src}") }));
+                return (
+                    400,
+                    json!({ "error": format!("Line {line_no} out of range in {src}") }),
+                );
             }
             let cur = &lines[line_no - 1];
             let has_cr = cur.ends_with('\r');
@@ -268,7 +292,10 @@ pub(super) fn handle_save(edict_dir: &Path, body: &str) -> (u16, Value) {
         for (path, orig) in &originals {
             let _ = fs::write(path, orig);
         }
-        return (422, json!({ "error": format!("Schema validation failed (rolled back): {e}") }));
+        return (
+            422,
+            json!({ "error": format!("Schema validation failed (rolled back): {e}") }),
+        );
     }
 
     (200, build_edict_payload(edict_dir))

@@ -48,7 +48,12 @@ fn install_signal_handler(server: &Arc<Server>, shutting_down: &Arc<AtomicBool>,
 }
 
 #[cfg(not(any(unix, windows)))]
-fn install_signal_handler(_server: &Arc<Server>, _shutting_down: &Arc<AtomicBool>, _stdio_mode: bool) {}
+fn install_signal_handler(
+    _server: &Arc<Server>,
+    _shutting_down: &Arc<AtomicBool>,
+    _stdio_mode: bool,
+) {
+}
 
 pub fn run_mcp(project: &Path, edict_dir: &Path, stdio_mode: bool) -> Result<(), String> {
     let server = http::bind_http_server()?;
@@ -63,7 +68,10 @@ pub fn run_mcp(project: &Path, edict_dir: &Path, stdio_mode: bool) -> Result<(),
             edict_dir.to_path_buf(),
             false,
         );
-        emit_mcp_event(false, json!({ "event": "edict.mcp.stopped", "mode": "http" }));
+        emit_mcp_event(
+            false,
+            json!({ "event": "edict.mcp.stopped", "mode": "http" }),
+        );
         return Ok(());
     }
 
@@ -71,7 +79,8 @@ pub fn run_mcp(project: &Path, edict_dir: &Path, stdio_mode: bool) -> Result<(),
     let flag_bg = Arc::clone(&shutting_down);
     let p_bg = project.to_path_buf();
     let e_bg = edict_dir.to_path_buf();
-    let http_handle = thread::spawn(move || http::serve_http_loop(srv_bg, flag_bg, p_bg, e_bg, true));
+    let http_handle =
+        thread::spawn(move || http::serve_http_loop(srv_bg, flag_bg, p_bg, e_bg, true));
 
     let otel = OtelClient::from_env();
     let stdin = io::stdin();
@@ -83,8 +92,10 @@ pub fn run_mcp(project: &Path, edict_dir: &Path, stdio_mode: bool) -> Result<(),
         if line.trim().is_empty() {
             continue;
         }
-        if let (Ok(req), Ok(store)) = (serde_json::from_str::<Value>(&line), EdictStore::load(edict_dir))
-            && let Some(resp) = handle_jsonrpc(&req, project, &store, &otel)
+        if let (Ok(req), Ok(store)) = (
+            serde_json::from_str::<Value>(&line),
+            EdictStore::load(edict_dir),
+        ) && let Some(resp) = handle_jsonrpc(&req, project, &store, &otel)
         {
             let _ = writeln!(stdout, "{resp}");
             let _ = stdout.flush();
@@ -98,6 +109,9 @@ pub fn run_mcp(project: &Path, edict_dir: &Path, stdio_mode: bool) -> Result<(),
     server.unblock();
     let _ = http_handle.join();
     let _ = stdout.flush();
-    emit_mcp_event(true, json!({ "event": "edict.mcp.stopped", "mode": "stdio" }));
+    emit_mcp_event(
+        true,
+        json!({ "event": "edict.mcp.stopped", "mode": "stdio" }),
+    );
     Ok(())
 }

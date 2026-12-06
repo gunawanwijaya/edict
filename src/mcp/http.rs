@@ -107,7 +107,11 @@ pub(super) fn serve_http_loop(
             let project_name = fs::canonicalize(&project)
                 .ok()
                 .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-                .or_else(|| project.file_name().map(|n| n.to_string_lossy().into_owned()))
+                .or_else(|| {
+                    project
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                })
                 .unwrap_or_else(|| project.display().to_string());
             let body = json!({
                 "project": project_name,
@@ -125,7 +129,11 @@ pub(super) fn serve_http_loop(
         }
 
         if method == Method::Get && url == "/api/edict" {
-            respond_with_ct(req, Response::from_string(build_edict_payload(&edict_dir).to_string()), "application/json");
+            respond_with_ct(
+                req,
+                Response::from_string(build_edict_payload(&edict_dir).to_string()),
+                "application/json",
+            );
             if shutting_down.load(Ordering::SeqCst) {
                 break;
             }
@@ -134,15 +142,39 @@ pub(super) fn serve_http_loop(
 
         if method == Method::Post && url == "/api/save" {
             if let Err(msg) = check_csrf(&req) {
-                let resp = Response::from_string(json!({ "error": msg }).to_string()).with_status_code(StatusCode(403));
+                let resp = Response::from_string(json!({ "error": msg }).to_string())
+                    .with_status_code(StatusCode(403));
                 respond_with_ct(req, resp, "application/json");
                 continue;
             }
             let mut body = String::new();
             let _ = req.as_reader().read_to_string(&mut body);
             let (status, payload) = handle_save(&edict_dir, &body);
-            let resp = Response::from_string(payload.to_string()).with_status_code(StatusCode(status));
+            let resp =
+                Response::from_string(payload.to_string()).with_status_code(StatusCode(status));
             respond_with_ct(req, resp, "application/json");
+            if shutting_down.load(Ordering::SeqCst) {
+                break;
+            }
+            continue;
+        }
+
+        if method == Method::Post && url == "/api/rum" {
+            let mut body = String::new();
+            let _ = req.as_reader().take(4096).read_to_string(&mut body);
+            if let Ok(v) = serde_json::from_str::<Value>(&body) {
+                let kind = v.get("kind").and_then(Value::as_str).unwrap_or("span");
+                let name = v.get("name").and_then(Value::as_str).unwrap_or("ui.event");
+                let dur_ms = v.get("dur_ms").and_then(Value::as_u64).unwrap_or(0);
+                let ok = v.get("ok").and_then(Value::as_bool).unwrap_or(true);
+                let detail = v.get("detail").and_then(Value::as_str).unwrap_or("");
+                otel.emit_web_event(kind, name, dur_ms, ok, detail);
+            }
+            respond_with_ct(
+                req,
+                Response::empty(StatusCode(204)),
+                "text/plain; charset=utf-8",
+            );
             if shutting_down.load(Ordering::SeqCst) {
                 break;
             }
@@ -153,15 +185,21 @@ pub(super) fn serve_http_loop(
             if stdio_mode {
                 respond_with_ct(
                     req,
-                    Response::from_string("POST /mcp disabled in --stdio mode").with_status_code(StatusCode(405)),
+                    Response::from_string("POST /mcp disabled in --stdio mode")
+                        .with_status_code(StatusCode(405)),
                     "text/plain; charset=utf-8",
                 );
                 continue;
             }
             let mut body = String::new();
             let _ = req.as_reader().read_to_string(&mut body);
-            let resp_val = match (serde_json::from_str::<Value>(&body), EdictStore::load(&edict_dir)) {
-                (Ok(v), Ok(store)) => handle_jsonrpc(&v, &project, &store, &otel).unwrap_or_else(|| json!({})),
+            let resp_val = match (
+                serde_json::from_str::<Value>(&body),
+                EdictStore::load(&edict_dir),
+            ) {
+                (Ok(v), Ok(store)) => {
+                    handle_jsonrpc(&v, &project, &store, &otel).unwrap_or_else(|| json!({}))
+                }
                 (Err(e), _) => json!({ "error": format!("Invalid JSON: {e}") }),
                 (_, Err(e)) => json!({ "error": e }),
             };
@@ -175,9 +213,20 @@ pub(super) fn serve_http_loop(
             continue;
         }
 
-        let rel = if url == "/" { "index.html" } else { url.trim_start_matches('/') };
-        if rel.split('/').any(|seg| seg.is_empty() || seg == ".." || seg.starts_with('.')) {
-            respond_with_ct(req, Response::from_string("Forbidden").with_status_code(StatusCode(403)), "text/plain; charset=utf-8");
+        let rel = if url == "/" {
+            "index.html"
+        } else {
+            url.trim_start_matches('/')
+        };
+        if rel
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == ".." || seg.starts_with('.'))
+        {
+            respond_with_ct(
+                req,
+                Response::from_string("Forbidden").with_status_code(StatusCode(403)),
+                "text/plain; charset=utf-8",
+            );
             continue;
         }
         if let Ok(bytes) = fs::read(ui_root.join(rel)) {
@@ -196,8 +245,10 @@ pub(super) fn serve_http_loop(
         } else {
             respond_with_ct(
                 req,
-                Response::from_string("No .edict/mcp/index.html found. Run install.sh to bootstrap starter UI.")
-                    .with_status_code(StatusCode(404)),
+                Response::from_string(
+                    "No .edict/mcp/index.html found. Run install.sh to bootstrap starter UI.",
+                )
+                .with_status_code(StatusCode(404)),
                 "text/plain; charset=utf-8",
             );
         }

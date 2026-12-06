@@ -32,7 +32,10 @@ fn invoke_tool(project: &Path, tool: &ToolRow, args: &Value, otel: &OtelClient) 
         .map(|o| {
             o.iter()
                 .map(|(k, v)| {
-                    let s = v.as_str().map(String::from).unwrap_or_else(|| v.to_string());
+                    let s = v
+                        .as_str()
+                        .map(String::from)
+                        .unwrap_or_else(|| v.to_string());
                     (k.clone(), s)
                 })
                 .collect()
@@ -74,6 +77,14 @@ fn invoke_tool(project: &Path, tool: &ToolRow, args: &Value, otel: &OtelClient) 
                     { "key": "tool.source", "value": { "stringValue": tool.source_file } }
                 ]),
             );
+            otel.emit_log(
+                if ok { "INFO" } else { "ERROR" },
+                &format!(
+                    "mcp tools/call {} -> {}",
+                    tool.name,
+                    if ok { "ok" } else { "error" }
+                ),
+            );
             json!({ "isError": !ok, "content": [{ "type": "text", "text": text.trim() }] })
         }
         Err(e) => {
@@ -109,7 +120,10 @@ pub(crate) fn handle_jsonrpc(
         "tools/list" => tools_list_json(store),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             if let Some(tool) = store.tools.iter().find(|t| t.toggle != 0 && t.name == name) {
                 invoke_tool(project, tool, &args, otel)
             } else {

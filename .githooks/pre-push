@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+set -eu
+
+echo "[pre-push] Running full edict gate (laws + clippy + unit + 8 E2E suites)..."
+OTEL_EXPORTER_OTLP_ENDPOINT="" make gate

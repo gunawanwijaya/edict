@@ -3,12 +3,16 @@ set -eu
 
 REPO_ROOT="$(pwd)"
 EDICT_BIN="${EDICT_BIN:-$REPO_ROOT/target/release/edict}"
+case "$EDICT_BIN" in
+  /*) ;;
+  *) EDICT_BIN="$REPO_ROOT/$EDICT_BIN" ;;
+esac
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/edict-e2e.XXXXXX")"
 HTTP_PID=""
 HTTP_PID2=""
 
 cleanup() {
-  for pid in $HTTP_PID$HTTP_PID2; do
+  for pid in $HTTP_PID $HTTP_PID2; do
     if [ -n "$pid" ]; then
       kill "$pid" 2>/dev/null || true
       wait "$pid" 2>/dev/null || true
@@ -151,4 +155,40 @@ STALE_CODE="$(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL/api/save" \
 [ "$STALE_CODE" = "409" ] || fail "Expected 409 STALE_FINGERPRINT on replayed fingerprint, got $STALE_CODE"
 pass "7. COOP/COEP/CORP headers, 403 CSRF guard, 200 surgical save & 409 stale-fingerprint guard"
 
-echo "ALL 7 E2E SUITES PASSED"
+# 8. Daisy-chained edict (.edict-front -> .edict-back --stdio): streaming notifications, allowlist & ID remap
+mkdir -p "$PROJ/.edict-back" "$PROJ/.edict-front"
+cp "$PROJ/.edict/schema.json" "$PROJ/.edict-back/schema.json"
+cp "$PROJ/.edict/schema.json" "$PROJ/.edict-front/schema.json"
+
+cat <<'EOF' > "$PROJ/.edict-back/data.jsonl"
+["./schema.json"]
+[1,"tool","stream-echo","Emit multi-line stream",{"tag":"string"},["sh","-c","printf 'chunk-1:%s\\nchunk-2:%s\\n' \"$1\" \"$1\"","_", "{{tag}}"]]
+[1,"tool","secret-tool","Blocked by front allowlist",{},["echo","should-not-expose"]]
+EOF
+
+cat <<EOF > "$PROJ/.edict-front/data.jsonl"
+["./schema.json"]
+[1,"tool","front-local","Local front tool",{},["echo","from-front"]]
+[1,"upstream","back","Daisy-chained edict --stdio",["$EDICT_BIN","mcp","$PROJ","@",".edict-back","--stdio"],["stream-*"]]
+EOF
+
+CHAIN_OUT="$(printf '%s\n%s\n%s\n%s\n' \
+  '{"jsonrpc":"2.0","id":10,"method":"tools/list"}' \
+  '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"stream-echo","arguments":{"tag":"v020"}}}' \
+  '{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"secret-tool","arguments":{}}}' \
+  '{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"front-local","arguments":{}}}' \
+  | "$EDICT_BIN" mcp "$PROJ" @ .edict-front --stdio 2>/dev/null)"
+
+echo "$CHAIN_OUT" | grep -q '"name":"front-local"' || fail "daisy-chain missing local tool: $CHAIN_OUT"
+echo "$CHAIN_OUT" | grep -q '"name":"stream-echo"' || fail "daisy-chain missing proxied upstream tool: $CHAIN_OUT"
+if echo "$CHAIN_OUT" | grep -q '"name":"secret-tool"'; then
+  fail "daisy-chain leaked disallowed upstream tool: $CHAIN_OUT"
+fi
+echo "$CHAIN_OUT" | grep -q '"method":"notifications/message".*"chunk-1:v020"' || fail "daisy-chain did not relay notification chunk-1: $CHAIN_OUT"
+echo "$CHAIN_OUT" | grep -q '"method":"notifications/message".*"chunk-2:v020"' || fail "daisy-chain did not relay notification chunk-2: $CHAIN_OUT"
+echo "$CHAIN_OUT" | grep -q '"id":11.*"chunk-1:v020' || fail "daisy-chain did not remap id=11 response: $CHAIN_OUT"
+printf '%s\n' "$CHAIN_OUT" | grep -q '"code":-32601.*"id":12' || fail "daisy-chain did not reject disallowed tool with -32601: $CHAIN_OUT"
+echo "$CHAIN_OUT" | grep -q '"id":13.*from-front' || fail "daisy-chain local tool failed: $CHAIN_OUT"
+pass "8. edict -> edict daisy-chain: live notifications/message relay, allowlist & ID remap"
+
+echo "ALL 8 E2E SUITES PASSED"

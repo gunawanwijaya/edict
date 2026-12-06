@@ -65,6 +65,16 @@ pub struct ToolRow {
 }
 
 #[derive(Debug, Clone)]
+pub struct UpstreamRow {
+    pub toggle: i64,
+    pub id: String,
+    pub description: String,
+    pub cmd: Vec<String>,
+    pub allow: Vec<String>,
+    pub source_file: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct RatchetRow {
     pub toggle: i64,
     pub kind: String,
@@ -90,6 +100,7 @@ pub struct EdictStore {
     pub laws: Vec<LawRow>,
     pub gates: Vec<GateRow>,
     pub tools: Vec<ToolRow>,
+    pub upstreams: Vec<UpstreamRow>,
     pub ratchets: Vec<RatchetRow>,
     pub decisions: Vec<DecisionRow>,
     pub raw_lines: Vec<(String, usize, Value)>,
@@ -179,7 +190,6 @@ impl EdictStore {
             .map_err(|e| format!("EDICT_SCHEMA_ERROR: data.jsonl:1 invalid JSON: {e}"))?;
         let meta = parse_meta_line(&first_val, "data.jsonl")?;
 
-        // Verify local schema file exists if relative, jailed to the project root
         if meta.schema.starts_with('.') {
             let schema_path = edict_dir.join(&meta.schema);
             let canon_schema = fs::canonicalize(&schema_path).map_err(|_| {
@@ -210,6 +220,7 @@ impl EdictStore {
             laws: Vec::new(),
             gates: Vec::new(),
             tools: Vec::new(),
+            upstreams: Vec::new(),
             ratchets: Vec::new(),
             decisions: Vec::new(),
             raw_lines: Vec::new(),
@@ -305,6 +316,21 @@ impl EdictStore {
                     description: parse_str(arr, 3, &loc)?,
                     params,
                     cmd: parse_str_vec(arr, 5, &loc)?,
+                    source_file: file.to_string(),
+                });
+            }
+            "upstream" => {
+                if arr.len() != 6 {
+                    return Err(format!(
+                        "EDICT_SCHEMA_ERROR: {loc} upstream requires 6 columns"
+                    ));
+                }
+                self.upstreams.push(UpstreamRow {
+                    toggle,
+                    id: parse_str(arr, 2, &loc)?,
+                    description: parse_str(arr, 3, &loc)?,
+                    cmd: parse_str_vec(arr, 4, &loc)?,
+                    allow: parse_str_vec(arr, 5, &loc)?,
                     source_file: file.to_string(),
                 });
             }

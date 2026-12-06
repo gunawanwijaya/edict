@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help build check-rust test-unit test-e2e gate mcp mcp-stdio lgtm load clean
+.PHONY: help build check-rust coverage test-unit test-e2e gate mcp mcp-stdio lgtm load clean
 
 BIN     ?= ./target/release/edict
 PROJECT ?= .
@@ -21,6 +21,21 @@ build: ## Build optimized release binary
 check-rust: ## Run cargo clippy (-D warnings) and Rust unit tests
 	@OTEL_EXPORTER_OTLP_ENDPOINT="" cargo clippy --all-targets -- -D warnings
 	@OTEL_EXPORTER_OTLP_ENDPOINT="" cargo test
+
+coverage: ## Merge unit + E2E coverage, update README badge, enforce >= 90% lines
+	@set -eu; \
+	REPORT="$$(OTEL_EXPORTER_OTLP_ENDPOINT="" cargo llvm-cov --summary-only -- --include-ignored)"; \
+	printf '%s\n' "$$REPORT"; \
+	PCT="$$(printf '%s\n' "$$REPORT" | awk '/^TOTAL / { gsub(/%/, "", $$10); print $$10 }')"; \
+	COLOR="$$(awk -v p="$$PCT" 'BEGIN { if (p+0 >= 90) print "brightgreen"; else if (p+0 >= 80) print "yellow"; else print "red" }')"; \
+	sed -i.bak -E "s|\[!\[Coverage\]\(https://img\.shields\.io/badge/coverage-[^)]*\)\]|[![Coverage](https://img.shields.io/badge/coverage-$${PCT}%25-$${COLOR})]|" README.md && rm -f README.md.bak; \
+	printf '[coverage] README.md badge updated -> %s%% (%s)\n' "$$PCT" "$$COLOR"; \
+	awk -v p="$$PCT" 'BEGIN { exit (p+0 >= 95 ? 0 : 1) }'
+
+hooks: ## Activate versioned .githooks/ (pre-commit + pre-push)
+	@chmod +x .githooks/pre-commit .githooks/pre-push
+	@git config core.hooksPath .githooks
+	@echo "[hooks] core.hooksPath -> .githooks (active)"
 
 test-unit: ## Run Rust unit tests only
 	@OTEL_EXPORTER_OTLP_ENDPOINT="" cargo test

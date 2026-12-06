@@ -1,11 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/gunawanwijaya/edict/main/schemas/v0.json",
-  "title": "Edict JSONL Line Schema v0",
+  "title": "Edict JSONL Record Schema v0",
   "oneOf": [
     {
-      "title": "Metadata",
+      "description": "Line 1 metadata header: [schema_ref, optional_shard_map]",
       "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
       "prefixItems": [
         { "type": "string", "minLength": 1 },
         {
@@ -13,86 +14,97 @@
           "additionalProperties": {
             "oneOf": [
               { "type": "string", "minLength": 1 },
-              { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 }
+              { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
             ]
           }
         }
-      ],
-      "minItems": 1,
-      "maxItems": 2,
-      "items": false
+      ]
     },
     {
-      "title": "Law",
+      "description": "Law row: [toggle, 'law', id, mode, include, exclude, pattern, title, spec]",
       "type": "array",
+      "minItems": 9,
+      "maxItems": 9,
       "prefixItems": [
-        { "type": "integer" },
+        { "type": "integer", "enum": [0, 1] },
         { "const": "law" },
         { "type": "string", "minLength": 1 },
         { "enum": ["gate", "advisory"] },
         { "type": "string" },
         { "type": "string" },
         { "type": "string" },
-        { "type": "string", "minLength": 1 },
+        { "type": "string" },
         { "type": "string" }
-      ],
-      "minItems": 9,
-      "items": false
+      ]
     },
     {
-      "title": "Gate",
+      "description": "Gate row: [toggle, 'gate', id, cmd[], timeout_sec]",
       "type": "array",
+      "minItems": 5,
+      "maxItems": 5,
       "prefixItems": [
-        { "type": "integer" },
+        { "type": "integer", "enum": [0, 1] },
         { "const": "gate" },
         { "type": "string", "minLength": 1 },
-        { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 },
+        { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
         { "type": "integer", "minimum": 1 }
-      ],
-      "minItems": 5,
-      "items": false
+      ]
     },
     {
-      "title": "Tool",
+      "description": "Tool row: [toggle, 'tool', name, description, params_map, cmd[]]",
       "type": "array",
+      "minItems": 6,
+      "maxItems": 6,
       "prefixItems": [
-        { "type": "integer" },
+        { "type": "integer", "enum": [0, 1] },
         { "const": "tool" },
         { "type": "string", "minLength": 1 },
-        { "type": "string", "minLength": 1 },
+        { "type": "string" },
         { "type": "object", "additionalProperties": { "type": "string" } },
-        { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 }
-      ],
-      "minItems": 6,
-      "items": false
+        { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+      ]
     },
     {
-      "title": "Ratchet",
+      "description": "Upstream stdio MCP row: [toggle, 'upstream', id, description, cmd[], allow[]]",
       "type": "array",
+      "minItems": 6,
+      "maxItems": 6,
       "prefixItems": [
-        { "type": "integer" },
+        { "type": "integer", "enum": [0, 1] },
+        { "const": "upstream" },
+        { "type": "string", "minLength": 1 },
+        { "type": "string" },
+        { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+      ]
+    },
+    {
+      "description": "Ratchet row: [toggle, 'ratchet', kind, file, max]",
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 5,
+      "prefixItems": [
+        { "type": "integer", "enum": [0, 1] },
         { "const": "ratchet" },
         { "type": "string", "minLength": 1 },
         { "type": "string", "minLength": 1 },
         { "type": "integer", "minimum": 0 }
-      ],
-      "minItems": 5,
-      "items": false
+      ]
     },
     {
-      "title": "Decision",
+      "description": "Decision row: [toggle, 'decision', seq, summary, reason, tradeoffs, ts]",
       "type": "array",
+      "minItems": 7,
+      "maxItems": 7,
       "prefixItems": [
-        { "type": "integer" },
+        { "type": "integer", "enum": [0, 1] },
         { "const": "decision" },
         { "type": "integer", "minimum": 1 },
-        { "type": "string", "minLength": 1 },
+        { "type": "string" },
         { "type": "string" },
         { "type": "string" },
         { "type": "string" }
-      ],
-      "minItems": 7,
-      "items": false
+      ]
     }
   ]
 }

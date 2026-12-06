@@ -1,6 +1,7 @@
 use super::canon::{build_edict_payload, edict_dirty, handle_save};
 use super::emit_mcp_event;
 use super::rpc::handle_jsonrpc;
+use super::upstream::UpstreamPool;
 use crate::gate::VcsKind;
 use crate::model::EdictStore;
 use crate::otel::OtelClient;
@@ -77,12 +78,13 @@ pub(super) fn bind_http_server() -> Result<Arc<Server>, String> {
     ))
 }
 
-pub(super) fn serve_http_loop(
+pub(crate) fn serve_http_loop(
     server: Arc<Server>,
     shutting_down: Arc<AtomicBool>,
     project: PathBuf,
     edict_dir: PathBuf,
     stdio_mode: bool,
+    upstreams: Arc<UpstreamPool>,
 ) {
     let addr = server.server_addr().to_string();
     emit_mcp_event(
@@ -150,6 +152,11 @@ pub(super) fn serve_http_loop(
             let mut body = String::new();
             let _ = req.as_reader().read_to_string(&mut body);
             let (status, payload) = handle_save(&edict_dir, &body);
+            if status == 200
+                && let Ok(store) = EdictStore::load(&edict_dir)
+            {
+                upstreams.reconcile(&store);
+            }
             let resp =
                 Response::from_string(payload.to_string()).with_status_code(StatusCode(status));
             respond_with_ct(req, resp, "application/json");
@@ -198,7 +205,9 @@ pub(super) fn serve_http_loop(
                 EdictStore::load(&edict_dir),
             ) {
                 (Ok(v), Ok(store)) => {
-                    handle_jsonrpc(&v, &project, &store, &otel).unwrap_or_else(|| json!({}))
+                    let mut log_notify = |n: &Value| otel.emit_log("INFO", &n.to_string());
+                    handle_jsonrpc(&v, &project, &store, &otel, &upstreams, &mut log_notify)
+                        .unwrap_or_else(|| json!({}))
                 }
                 (Err(e), _) => json!({ "error": format!("Invalid JSON: {e}") }),
                 (_, Err(e)) => json!({ "error": e }),

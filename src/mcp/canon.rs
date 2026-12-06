@@ -151,7 +151,14 @@ pub(super) fn build_edict_payload(edict_dir: &Path) -> Value {
                 "toggle": d.toggle, "seq": d.seq, "summary": d.summary, "reason": d.reason,
                 "tradeoffs": d.tradeoffs, "ts": d.ts, "source": d.source_file, "line": line, "raw": raw
             })
-        }).collect::<Vec<_>>()
+        }).collect::<Vec<_>>(),
+        "upstreams": store.upstreams.iter().enumerate().map(|(i, u)| {
+            let (line, raw) = coord_at("upstream", i);
+            json!({
+                "toggle": u.toggle, "id": u.id, "description": u.description,
+                "cmd": u.cmd, "allow": u.allow, "source": u.source_file, "line": line, "raw": raw
+            })
+        }).collect::<Vec<_>>(),
     })
 }
 

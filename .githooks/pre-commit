@@ -1,0 +1,27 @@
+#!/usr/bin/env sh
+set -eu
+
+STAGED="$(git diff --cached --name-only)"
+[ -n "$STAGED" ] || exit 0
+
+# 1. Validate JSONL & schema files whenever .edict/ or schemas/ is touched
+if printf '%s\n' "$STAGED" | grep -qE '^(\.edict/.*\.jsonl|schemas/.*\.json)$'; then
+  echo "[pre-commit] Validating .edict/*.jsonl and schemas/*.json..."
+  for f in $(printf '%s\n' "$STAGED" | grep -E '^(\.edict/.*\.jsonl|schemas/.*\.json)$'); do
+    [ -f "$f" ] || continue
+    if command -v jq >/dev/null 2>&1; then
+      jq -e . "$f" >/dev/null || { echo "[pre-commit] Invalid JSON in $f" >&2; exit 1; }
+    fi
+  done
+  # Schema + arity + law check via compiled binary if present
+  if [ -x ./target/release/edict ]; then
+    OTEL_EXPORTER_OTLP_ENDPOINT="" ./target/release/edict --ci >/dev/null
+  fi
+fi
+
+# 2. Refresh real coverage badge when Rust code or tests change
+if printf '%s\n' "$STAGED" | grep -qE '^(src/|tests/|Cargo\.toml)'; then
+  echo "[pre-commit] Rust/test changes detected — updating coverage badge..."
+  make coverage
+  git add README.md
+fi

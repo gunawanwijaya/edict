@@ -1,8 +1,12 @@
 mod canon;
 mod http;
 mod rpc;
+mod upstream;
 
+#[cfg(test)]
+pub(crate) use http::serve_http_loop;
 pub(crate) use rpc::handle_jsonrpc;
+pub(crate) use upstream::UpstreamPool;
 
 use crate::model::EdictStore;
 use crate::otel::OtelClient;
@@ -58,6 +62,7 @@ fn install_signal_handler(
 pub fn run_mcp(project: &Path, edict_dir: &Path, stdio_mode: bool) -> Result<(), String> {
     let server = http::bind_http_server()?;
     let shutting_down = Arc::new(AtomicBool::new(false));
+    let upstreams = Arc::new(UpstreamPool::default());
     install_signal_handler(&server, &shutting_down, stdio_mode);
 
     if !stdio_mode {
@@ -67,7 +72,9 @@ pub fn run_mcp(project: &Path, edict_dir: &Path, stdio_mode: bool) -> Result<(),
             project.to_path_buf(),
             edict_dir.to_path_buf(),
             false,
+            Arc::clone(&upstreams),
         );
+        upstreams.shutdown();
         emit_mcp_event(
             false,
             json!({ "event": "edict.mcp.stopped", "mode": "http" }),
@@ -79,8 +86,9 @@ pub fn run_mcp(project: &Path, edict_dir: &Path, stdio_mode: bool) -> Result<(),
     let flag_bg = Arc::clone(&shutting_down);
     let p_bg = project.to_path_buf();
     let e_bg = edict_dir.to_path_buf();
+    let up_bg = Arc::clone(&upstreams);
     let http_handle =
-        thread::spawn(move || http::serve_http_loop(srv_bg, flag_bg, p_bg, e_bg, true));
+        thread::spawn(move || http::serve_http_loop(srv_bg, flag_bg, p_bg, e_bg, true, up_bg));
 
     let otel = OtelClient::from_env();
     let stdin = io::stdin();
@@ -95,10 +103,17 @@ pub fn run_mcp(project: &Path, edict_dir: &Path, stdio_mode: bool) -> Result<(),
         if let (Ok(req), Ok(store)) = (
             serde_json::from_str::<Value>(&line),
             EdictStore::load(edict_dir),
-        ) && let Some(resp) = handle_jsonrpc(&req, project, &store, &otel)
-        {
-            let _ = writeln!(stdout, "{resp}");
-            let _ = stdout.flush();
+        ) {
+            let mut emit_notify = |n: &Value| {
+                let _ = writeln!(stdout, "{n}");
+                let _ = stdout.flush();
+            };
+            if let Some(resp) =
+                handle_jsonrpc(&req, project, &store, &otel, &upstreams, &mut emit_notify)
+            {
+                let _ = writeln!(stdout, "{resp}");
+                let _ = stdout.flush();
+            }
         }
         if shutting_down.load(Ordering::SeqCst) {
             break;
@@ -108,6 +123,7 @@ pub fn run_mcp(project: &Path, edict_dir: &Path, stdio_mode: bool) -> Result<(),
     shutting_down.store(true, Ordering::SeqCst);
     server.unblock();
     let _ = http_handle.join();
+    upstreams.shutdown();
     let _ = stdout.flush();
     emit_mcp_event(
         true,

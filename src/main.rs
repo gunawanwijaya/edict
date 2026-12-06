@@ -19,11 +19,10 @@ struct CliArgs {
     edict_dir: PathBuf,
 }
 
-fn parse_args() -> Result<CliArgs, String> {
-    let raw: Vec<String> = std::env::args().skip(1).collect();
+fn parse_args_from(raw: &[String], env_no_color: bool) -> Result<CliArgs, String> {
     let mut mcp = false;
     let mut stdio = false;
-    let mut no_color = std::env::var_os("NO_COLOR").is_some();
+    let mut no_color = env_no_color;
     let mut positional: Vec<String> = Vec::new();
     let mut edict_rel = ".edict".to_string();
 
@@ -64,6 +63,11 @@ fn parse_args() -> Result<CliArgs, String> {
         project,
         edict_dir,
     })
+}
+
+fn parse_args() -> Result<CliArgs, String> {
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    parse_args_from(&raw, std::env::var_os("NO_COLOR").is_some())
 }
 
 fn paint(enabled: bool, code: &str, text: &str) -> String {

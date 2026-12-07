@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1[cite: 30]
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Cache Cargo, UI & target
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -87,45 +87,4 @@ jobs:
             target/release/edict
             target/release/edict-mcp
             target/release/SHA256SUMS
-          retention-days: 14
-
-      - name: Pack UI assets into .cache/ui
-        run: |
-          echo "::group::make ui"
-          make ui
-          echo "::endgroup::"
-
-      - name: Build release binary & check formatting
-        run: |
-          echo "::group::cargo fmt --check & cargo build --release"
-          cargo fmt --check
-          cargo build --release
-          echo "::endgroup::"
-
-      - name: Self-test ./target/release/edict (positive + negative)
-        run: |
-          echo "::group::positive gate (laws, clippy, unit, e2e)"
-          ./target/release/edict --ci
-          echo "::endgroup::"
-
-          echo "::group::negative fail-closed check"
-          if ./target/release/edict --ci -f nonexistent.jsonl; then
-            echo "ERROR: expected non-zero exit on missing canon file" >&2
-            exit 1
-          fi
-          echo "PASS: negative case failed closed"
-          echo "::endgroup::"
-
-      - name: Generate SHA-256 checksum
-        run: |
-          sha256sum target/release/edict > target/release/edict.sha256
-          cat target/release/edict.sha256
-
-      - name: Upload release binary & checksum
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2[cite: 30]
-        with:
-          name: edict-linux-x86_64
-          path: |
-            target/release/edict
-            target/release/edict.sha256
           retention-days: 14

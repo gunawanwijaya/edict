@@ -1,7 +1,7 @@
 // crates/edict/src/traits.rs
+use crate::types::{Law, WireReply};
 use alloc::string::String;
 use alloc::vec::Vec;
-use crate::types::{Law, WireReply};
 
 pub trait ByteParser<A> {
     type Error;

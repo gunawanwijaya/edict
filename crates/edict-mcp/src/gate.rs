@@ -21,7 +21,11 @@ pub struct Verdict {
 
 enum McpRule {
     Bounds(i64, i64),
-    ForbidRegex { inc: Regex, exc: Option<Regex>, pat: Regex },
+    ForbidRegex {
+        inc: Regex,
+        exc: Option<Regex>,
+        pat: Regex,
+    },
 }
 
 #[derive(Clone)]
@@ -119,7 +123,11 @@ pub fn run_all_gates(project: &Path, store: &EdictStore, otel: &OtelClient) -> V
     }
     if !errors.is_empty() {
         otel.emit_span("edict.ci", t0, timestamp_ns(), false, json!([]));
-        return Verdict { ok: false, errors, advisories };
+        return Verdict {
+            ok: false,
+            errors,
+            advisories,
+        };
     }
 
     let mut book = LawBook::new();
@@ -181,7 +189,10 @@ pub fn run_all_gates(project: &Path, store: &EdictStore, otel: &OtelClient) -> V
             let Ok(text) = fs::read_to_string(entry.path()) else {
                 continue;
             };
-            let inp = McpInput::File { rel: &rel_str, text: &text };
+            let inp = McpInput::File {
+                rel: &rel_str,
+                text: &text,
+            };
             for (key, law) in &active_laws {
                 if let Err(EdictErr {
                     resp: Some(McpResp::RegexHit { line_no }),
@@ -202,7 +213,12 @@ pub fn run_all_gates(project: &Path, store: &EdictStore, otel: &OtelClient) -> V
         }
     }
 
-    for (idx, r) in store.ratchets.iter().enumerate().filter(|(_, r)| r.toggle != 0) {
+    for (idx, r) in store
+        .ratchets
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.toggle != 0)
+    {
         let key = format!("ratchet:{idx}");
         let _ = book.amend([Law {
             id: key.clone(),
@@ -283,5 +299,9 @@ pub fn run_all_gates(project: &Path, store: &EdictStore, otel: &OtelClient) -> V
     } else {
         otel.emit_log("ERROR", &errors.join("\n"));
     }
-    Verdict { ok, errors, advisories }
+    Verdict {
+        ok,
+        errors,
+        advisories,
+    }
 }

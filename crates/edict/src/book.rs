@@ -1,9 +1,9 @@
 // crates/edict/src/book.rs
+use crate::types::{EdictErr, EdictResult, Law};
+use crate::validate::Validator;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
-use crate::types::{EdictErr, EdictResult, Law};
-use crate::validate::Validator;
 
 pub const DEFAULT_MAX_LAWS: usize = 65_536;
 
@@ -25,7 +25,10 @@ impl<A> LawBook<A> {
     }
 
     pub fn with_limit(max_laws: usize) -> Self {
-        Self { active: BTreeMap::new(), max_laws }
+        Self {
+            active: BTreeMap::new(),
+            max_laws,
+        }
     }
 
     pub fn clear(&mut self) {
@@ -45,7 +48,11 @@ impl<A> LawBook<A> {
             if law.on == 0 {
                 self.active.remove(&law.id);
             } else if !self.active.contains_key(&law.id) && self.active.len() >= self.max_laws {
-                return Err(EdictErr { code: 507, err: "E_BOOK_FULL", resp: None });
+                return Err(EdictErr {
+                    code: 507,
+                    err: "E_BOOK_FULL",
+                    resp: None,
+                });
             } else {
                 self.active.insert(law.id, (law.op, law.args));
             }
@@ -72,6 +79,9 @@ impl<A> LawBook<A> {
         mux: &V,
         batch: &[(&str, &'a U)],
     ) -> Vec<EdictResult<R>> {
-        batch.iter().map(|(id, arg)| self.check(mux, id, *arg)).collect()
+        batch
+            .iter()
+            .map(|(id, arg)| self.check(mux, id, *arg))
+            .collect()
     }
 }

@@ -1,9 +1,9 @@
 // crates/edict/src/csv.rs
-use alloc::string::String;
-use alloc::vec::Vec;
 use crate::traits::ByteParser;
 use crate::types::Law;
 use crate::validate::{BareOps, op_equal, op_within};
+use alloc::string::String;
+use alloc::vec::Vec;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CsvArg {
@@ -36,7 +36,9 @@ impl BareOps<str> for CsvArg {
 }
 
 pub fn unquote(s: &str) -> &str {
-    s.strip_prefix('"').and_then(|r| r.strip_suffix('"')).unwrap_or(s)
+    s.strip_prefix('"')
+        .and_then(|r| r.strip_suffix('"'))
+        .unwrap_or(s)
 }
 
 pub fn parse_fact_line(line: &str) -> Option<(&str, &str)> {
@@ -65,7 +67,12 @@ impl ByteParser<CsvArg> for CsvParser {
             }
             let mut cols = line.splitn(4, ',');
             let id = String::from(cols.next().ok_or("E_CSV_ID")?.trim());
-            let on = cols.next().ok_or("E_CSV_ON")?.trim().parse::<u8>().map_err(|_| "E_CSV_ON")?;
+            let on = cols
+                .next()
+                .ok_or("E_CSV_ON")?
+                .trim()
+                .parse::<u8>()
+                .map_err(|_| "E_CSV_ON")?;
             let op = String::from(cols.next().ok_or("E_CSV_OP")?.trim());
             let arg_s = unquote(cols.next().ok_or("E_CSV_ARGS")?.trim());
 

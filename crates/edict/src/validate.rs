@@ -24,21 +24,45 @@ where
     U: ?Sized,
     R: for<'a> From<&'a U>,
 {
-    let bad = |err: &'static str| EdictErr { code: 11, err, resp: None };
+    let bad = |err: &'static str| EdictErr {
+        code: 11,
+        err,
+        resp: None,
+    };
     let gate = |ok: bool, code: i32, err: &'static str| {
         if ok {
             Ok(R::from(user_arg))
         } else {
-            Err(EdictErr { code, err, resp: Some(R::from(user_arg)) })
+            Err(EdictErr {
+                code,
+                err,
+                resp: Some(R::from(user_arg)),
+            })
         }
     };
 
     match op {
         "equal" => gate(store_args.eq_check(user_arg).map_err(bad)?, 1, "E_EQUAL"),
-        "not.equal" => gate(!store_args.eq_check(user_arg).map_err(bad)?, 2, "E_NOT_EQUAL"),
-        "within" => gate(store_args.within_check(user_arg).map_err(bad)?, 3, "E_WITHIN"),
-        "not.within" => gate(!store_args.within_check(user_arg).map_err(bad)?, 4, "E_NOT_WITHIN"),
-        _ => Err(EdictErr { code: 404, err: "E_UNKNOWN_OP", resp: None }),
+        "not.equal" => gate(
+            !store_args.eq_check(user_arg).map_err(bad)?,
+            2,
+            "E_NOT_EQUAL",
+        ),
+        "within" => gate(
+            store_args.within_check(user_arg).map_err(bad)?,
+            3,
+            "E_WITHIN",
+        ),
+        "not.within" => gate(
+            !store_args.within_check(user_arg).map_err(bad)?,
+            4,
+            "E_NOT_WITHIN",
+        ),
+        _ => Err(EdictErr {
+            code: 404,
+            err: "E_UNKNOWN_OP",
+            resp: None,
+        }),
     }
 }
 

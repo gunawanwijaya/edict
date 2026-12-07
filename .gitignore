@@ -1,4 +1,4 @@
 /target/
-.edict/.cache/
+.cache/
 *.tmp
 .DS_Store

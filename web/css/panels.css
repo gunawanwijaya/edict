@@ -1,0 +1,210 @@
+@layer components {
+  @scope ([data-filterbar]) {
+    :scope {
+      display: flex;
+      align-items: center;
+      gap: 0.55rem;
+      padding: 0.42rem 0.75rem;
+      border-radius: var(--radius);
+      border: var(--hairline) solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+    }
+    :scope:focus-within {
+      border-color: var(--focus);
+      outline: max(2px, 0.125rem) solid var(--focus);
+      outline-offset: 0;
+    }
+    input[type="search"] {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      padding: 0.15rem 0;
+      background: transparent;
+      color: var(--fg);
+      font: inherit;
+      &:focus,
+      &:focus-visible {
+        outline: 0;
+      }
+    }
+    kbd {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.12rem 0.45rem;
+      border-radius: max(4px, 0.25rem);
+      border: var(--hairline) solid var(--border);
+      background: var(--bg);
+      color: var(--muted);
+      font-size: 0.74rem;
+      line-height: 1.3;
+      user-select: none;
+      cursor: pointer;
+      &:hover {
+        color: var(--fg);
+        border-color: var(--muted);
+      }
+    }
+  }
+
+  @scope ([data-stage-curtain]) {
+    :scope {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      margin: 0 -0.5rem;
+      padding: 0.85rem 0.5rem 1.35rem;
+      background: linear-gradient(
+        to bottom,
+        var(--bg) 0%,
+        color-mix(in oklab, var(--bg) 94%, transparent) 68%,
+        transparent 100%
+      );
+      pointer-events: none;
+    }
+    aside[data-stagebar] {
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+      padding: 0.8rem 1rem;
+      border-radius: var(--radius);
+      border: var(--hairline) solid var(--amber);
+      background: linear-gradient(135deg, color-mix(in oklab, var(--surface) 90%, var(--amber)), var(--surface) 65%);
+      box-shadow: 0 0.65rem 1.5rem color-mix(in oklab, #000000 32%, transparent);
+    }
+    [data-stage-head] {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      & > div {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        flex-wrap: wrap;
+      }
+    }
+    [data-diff] {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      padding: 0.45rem 0.7rem;
+      border-radius: var(--radius);
+      border: var(--hairline) solid var(--border);
+      background: var(--bg);
+      min-height: 2.5rem;
+      max-height: 55dvh;
+      resize: vertical;
+      overflow: auto;
+    }
+    figure[data-hunk="inline"] {
+      margin: 0;
+      display: flex;
+      align-items: baseline;
+      gap: 0.65rem;
+      white-space: pre;
+      font-size: 0.82rem;
+      line-height: 1.45;
+    }
+    figure[data-hunk="block"] {
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.16rem;
+      padding-top: 0.15rem;
+    }
+    [data-loc],
+    figcaption {
+      min-width: 3ch;
+      color: var(--amber);
+      font-size: 0.78rem;
+      font-weight: 600;
+      user-select: none;
+      flex: none;
+    }
+    [data-code] {
+      color: var(--fg);
+      font-size: 0.82rem;
+      white-space: pre;
+    }
+    [data-ctx] {
+      color: var(--muted);
+    }
+    [data-line] {
+      display: flex;
+      align-items: baseline;
+      gap: 0.45rem;
+      padding: 0.1rem 0.4rem;
+      white-space: pre;
+    }
+    [data-line="old"] [data-sign] {
+      color: var(--red);
+      font-weight: 700;
+      user-select: none;
+    }
+    [data-line="next"] [data-sign] {
+      color: var(--green);
+      font-weight: 700;
+      user-select: none;
+    }
+    del,
+    ins {
+      display: inline-block;
+      padding: 0.02rem 0.26rem;
+      border-radius: max(3px, 0.18rem);
+      font-size: 0.82rem;
+      line-height: 1.25;
+    }
+    del {
+      text-decoration: line-through;
+      border: var(--hairline) dashed var(--red);
+      background: color-mix(in oklab, var(--red) 20%, transparent);
+      color: var(--red);
+    }
+    ins {
+      text-decoration: none;
+      font-weight: 700;
+      border: 0;
+      background: color-mix(in oklab, var(--green) 24%, transparent);
+      color: var(--green);
+    }
+  }
+
+  @scope (nav[data-ref="tablist"]) {
+    :scope {
+      display: flex;
+      gap: 0.35rem;
+      padding: 0.45rem 1.25rem 0;
+      border-bottom: var(--hairline) solid var(--border);
+      background: var(--surface);
+    }
+    button[role="tab"] {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.5rem 0.95rem;
+      background: transparent;
+      color: var(--muted);
+      border: 0;
+      border-bottom: max(2.5px, 0.16rem) solid transparent;
+      border-radius: var(--radius) var(--radius) 0 0;
+      font: inherit;
+      cursor: pointer;
+      &:focus-visible {
+        outline-offset: max(-2px, -0.125rem);
+      }
+      &:hover {
+        color: var(--fg);
+        background: color-mix(in oklab, var(--surface-hover) 65%, transparent);
+      }
+      &[data-active] {
+        color: var(--fg);
+        background: color-mix(in oklab, var(--fg) 6%, transparent);
+        border-bottom-color: var(--fg);
+        font-weight: 600;
+      }
+    }
+  }
+}

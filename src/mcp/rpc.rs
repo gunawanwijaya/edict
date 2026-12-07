@@ -1,3 +1,11 @@
+mod resources;
+mod seeds;
+
+#[cfg(test)]
+pub(crate) use resources::handle_jsonrpc;
+pub(super) use resources::handle_jsonrpc_ext;
+
+use super::fixtures::{self, ClientCaller};
 use super::upstream::UpstreamPool;
 use crate::model::{EdictStore, ToolRow};
 use crate::otel::{OtelClient, timestamp_ns};
@@ -6,6 +14,34 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
+
+pub(crate) const SUPPORTED_MCP_VERSIONS: &[&str] = &[
+    "2026-07-28",
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+    "2024-11-05",
+];
+
+pub(super) const VALID_LOG_LEVELS: &[&str] = &[
+    "debug",
+    "info",
+    "notice",
+    "warning",
+    "error",
+    "critical",
+    "alert",
+    "emergency",
+];
+
+pub(super) fn negotiate_version(requested: Option<&str>) -> &'static str {
+    if let Some(req) = requested
+        && let Some(&matched) = SUPPORTED_MCP_VERSIONS.iter().find(|&&v| v == req)
+    {
+        return matched;
+    }
+    "2025-11-25"
+}
 
 fn tools_list_json(project: &Path, store: &EdictStore, upstreams: &UpstreamPool) -> Value {
     let mut seen = BTreeSet::new();
@@ -32,6 +68,22 @@ fn tools_list_json(project: &Path, store: &EdictStore, upstreams: &UpstreamPool)
             && seen.insert(name.to_string())
         {
             list.push(tool);
+        }
+    }
+    for builtin in seeds::builtin_seed_tools() {
+        if let Some(name) = builtin.get("name").and_then(Value::as_str)
+            && seen.insert(name.to_string())
+        {
+            list.push(builtin);
+        }
+    }
+    if fixtures::enabled(project) {
+        for tool in fixtures::tool_definitions() {
+            if let Some(name) = tool.get("name").and_then(Value::as_str)
+                && seen.insert(name.to_string())
+            {
+                list.push(tool);
+            }
         }
     }
     json!({ "tools": list })
@@ -143,54 +195,41 @@ fn invoke_tool(
     }
 }
 
-pub(crate) fn handle_jsonrpc(
-    req: &Value,
+#[allow(clippy::too_many_arguments)]
+pub(super) fn dispatch_tool_call(
     project: &Path,
+    canon_target: &Path,
     store: &EdictStore,
+    params: &Value,
     otel: &OtelClient,
     upstreams: &UpstreamPool,
     on_notify: &mut dyn FnMut(&Value),
-) -> Option<Value> {
-    let id = req.get("id")?.clone();
-    let method = req.get("method").and_then(Value::as_str).unwrap_or("");
-    let params = req.get("params").cloned().unwrap_or(Value::Null);
+    call_client: ClientCaller<'_>,
+) -> Result<Value, String> {
+    let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+    let args = params
+        .get("arguments")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    if let Some(tool) = store.tools.iter().find(|t| t.toggle != 0 && t.name == name) {
+        Ok(invoke_tool(project, tool, &args, otel, on_notify))
+    } else if let Some(res) = upstreams.call_tool(project, store, name, &args, otel, on_notify) {
+        Ok(res)
+    } else if let Some(res) = seeds::call_builtin_tool(name, params, project, canon_target) {
+        Ok(res)
+    } else if fixtures::enabled(project)
+        && let Some(res) = fixtures::call_tool(name, params, on_notify, call_client)
+    {
+        Ok(res)
+    } else {
+        Err(format!("Unknown or disabled tool: {name}"))
+    }
+}
 
-    let result = match method {
-        "initialize" => json!({
-            "protocolVersion": "2025-06-18",
-            "capabilities": { "tools": {}, "logging": {} },
-            "serverInfo": { "name": "edict", "version": env!("CARGO_PKG_VERSION") }
-        }),
-        "ping" => json!({}),
-        "tools/list" => tools_list_json(project, store, upstreams),
-        "tools/call" => {
-            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let args = params
-                .get("arguments")
-                .cloned()
-                .unwrap_or_else(|| json!({}));
-            if let Some(tool) = store.tools.iter().find(|t| t.toggle != 0 && t.name == name) {
-                invoke_tool(project, tool, &args, otel, on_notify)
-            } else if let Some(res) =
-                upstreams.call_tool(project, store, name, &args, otel, on_notify)
-            {
-                res
-            } else {
-                return Some(json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "error": { "code": -32601, "message": format!("Unknown or disabled tool: {name}") }
-                }));
-            }
-        }
-        _ => {
-            return Some(json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "error": { "code": -32601, "message": format!("Method not found: {method}") }
-            }));
-        }
-    };
-
-    Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+pub(super) fn list_all_tools(
+    project: &Path,
+    store: &EdictStore,
+    upstreams: &UpstreamPool,
+) -> Value {
+    tools_list_json(project, store, upstreams)
 }

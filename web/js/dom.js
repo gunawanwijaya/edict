@@ -56,7 +56,7 @@ export const isSignal = (v) => Boolean(v && typeof v === "object" && SIGNAL in v
 const toCamel = (s) => s.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
 
 /** @param {string} s */
-const toAriaProp = (s) => "aria" + s.slice(5).replace(/(^|-)([a-z])/g, (_, __, c) => c.toUpperCase());
+const toAriaProp = (s) => `aria${s.slice(5).replace(/(^|-)([a-z])/g, (_, __, c) => c.toUpperCase())}`;
 
 /** @param {string} url */
 export async function loadTemplates(url = "/templates.html") {

@@ -1,0 +1,128 @@
+@layer components {
+  @scope (article) {
+    :scope {
+      background: var(--surface);
+      border: var(--hairline) solid var(--border);
+      border-radius: var(--radius);
+      padding: 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+    [data-head] {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      & h2 {
+        margin: 0;
+        font-size: 1rem;
+      }
+    }
+    small {
+      font-size: 0.78rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.035rem;
+    }
+    data[data-metric] {
+      font-size: 1.75rem;
+      line-height: 1.1;
+      font-weight: 700;
+    }
+    [data-scroll] {
+      overflow-x: auto;
+      padding: max(2px, 0.125rem);
+      margin: max(-2px, -0.125rem);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      & th,
+      & td {
+        padding: 0.55rem 0.65rem;
+        border-bottom: var(--hairline) solid var(--border);
+        vertical-align: middle;
+      }
+      & th {
+        font-size: 0.78rem;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.035rem;
+      }
+      & tr:last-child td {
+        border-bottom: 0;
+      }
+      & tr:has([data-staged]) {
+        background: color-mix(in oklab, var(--amber) 9%, transparent);
+      }
+    }
+    pre {
+      margin: 0;
+      padding: 0.85rem;
+      border-radius: var(--radius);
+      background: var(--bg);
+      border: var(--hairline) solid var(--border);
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 55dvh;
+    }
+  }
+
+  @scope (form) {
+    :scope {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+    p {
+      margin: 0;
+    }
+    label {
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+      font-size: 0.85rem;
+    }
+    [data-form-actions] {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    input[type="text"],
+    select,
+    textarea {
+      width: 100%;
+      padding: 0.55rem 0.65rem;
+      border-radius: var(--radius);
+      border: var(--hairline) solid var(--border);
+      background: var(--bg);
+      color: var(--fg);
+      font: inherit;
+      &[type="text"] {
+        font-family: var(--mono);
+        font-size: 0.84rem;
+      }
+      &:focus-visible {
+        border-color: var(--focus);
+        outline-offset: 0;
+      }
+    }
+  }
+
+  aside[role="status"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius);
+    border: var(--hairline) solid var(--border);
+    background: var(--surface);
+  }
+}

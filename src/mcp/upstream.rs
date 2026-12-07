@@ -1,116 +1,13 @@
+mod client;
+
 use crate::model::{EdictStore, UpstreamRow};
 use crate::otel::{OtelClient, timestamp_ns};
+use client::LiveUpstream;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::Duration;
-
-struct LiveUpstream {
-    cmd: Vec<String>,
-    child: Child,
-    stdin: Option<ChildStdin>,
-    stdout: BufReader<ChildStdout>,
-    tools: Vec<Value>,
-}
-
-impl Drop for LiveUpstream {
-    fn drop(&mut self) {
-        self.stdin.take();
-        for _ in 0..20 {
-            if let Ok(Some(_)) = self.child.try_wait() {
-                return;
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-impl LiveUpstream {
-    fn spawn(project: &Path, row: &UpstreamRow, next_id: &AtomicU64) -> Result<Self, String> {
-        let mut child = Command::new(&row.cmd[0])
-            .args(&row.cmd[1..])
-            .current_dir(project)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .map_err(|e| format!("spawn '{}' failed: {e}", row.cmd[0]))?;
-        let stdin = child.stdin.take().ok_or("missing child stdin")?;
-        let stdout = BufReader::new(child.stdout.take().ok_or("missing child stdout")?);
-        let mut live = Self {
-            cmd: row.cmd.clone(),
-            child,
-            stdin: Some(stdin),
-            stdout,
-            tools: Vec::new(),
-        };
-        let mut ignore = |_: &Value| {};
-        live.request(
-            next_id,
-            "initialize",
-            json!({
-                "protocolVersion": "2025-06-18",
-                "capabilities": {},
-                "clientInfo": { "name": "edict", "version": env!("CARGO_PKG_VERSION") }
-            }),
-            &mut ignore,
-        )?;
-        live.send_line(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))?;
-        let list = live.request(next_id, "tools/list", json!({}), &mut ignore)?;
-        live.tools = list
-            .pointer("/result/tools")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        Ok(live)
-    }
-
-    fn send_line(&mut self, msg: &Value) -> Result<(), String> {
-        let stdin = self.stdin.as_mut().ok_or("upstream stdin closed")?;
-        writeln!(stdin, "{msg}").map_err(|e| format!("write failed: {e}"))?;
-        stdin.flush().map_err(|e| format!("flush failed: {e}"))
-    }
-
-    fn request(
-        &mut self,
-        next_id: &AtomicU64,
-        method: &str,
-        params: Value,
-        on_notify: &mut dyn FnMut(&Value),
-    ) -> Result<Value, String> {
-        let req_id = next_id.fetch_add(1, Ordering::Relaxed);
-        self.send_line(&json!({ "jsonrpc": "2.0", "id": req_id, "method": method, "params": params }))?;
-        let mut line = String::new();
-        loop {
-            line.clear();
-            let n = self.stdout.read_line(&mut line).map_err(|e| format!("read failed: {e}"))?;
-            if n == 0 {
-                return Err("upstream closed stdout (EOF)".to_string());
-            }
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
-                continue;
-            };
-            if val.get("id").is_none() && val.get("method").is_some() {
-                on_notify(&val);
-                continue;
-            }
-            if val.get("id").and_then(Value::as_u64) == Some(req_id) {
-                return Ok(val);
-            }
-        }
-    }
-}
 
 pub(crate) fn is_allowed(allow: &[String], name: &str) -> bool {
     allow.iter().any(|p| {
@@ -123,6 +20,7 @@ pub(crate) fn is_allowed(allow: &[String], name: &str) -> bool {
 
 pub(crate) struct UpstreamPool {
     live: Mutex<BTreeMap<String, Arc<Mutex<LiveUpstream>>>>,
+    last_errors: Mutex<BTreeMap<String, String>>,
     next_id: AtomicU64,
 }
 
@@ -130,6 +28,7 @@ impl Default for UpstreamPool {
     fn default() -> Self {
         Self {
             live: Mutex::new(BTreeMap::new()),
+            last_errors: Mutex::new(BTreeMap::new()),
             next_id: AtomicU64::new(1),
         }
     }
@@ -137,12 +36,12 @@ impl Default for UpstreamPool {
 
 impl UpstreamPool {
     pub(crate) fn reconcile(&self, store: &EdictStore) {
-        let Ok(mut map) = self.live.lock() else { return };
+        let Ok(mut map) = self.live.lock() else {
+            return;
+        };
         map.retain(|id, handle| {
             store.upstreams.iter().any(|u| {
-                u.toggle != 0
-                    && u.id == *id
-                    && handle.lock().is_ok_and(|g| g.cmd == u.cmd)
+                u.toggle != 0 && u.id == *id && handle.lock().is_ok_and(|g| g.cmd == u.cmd)
             })
         });
     }
@@ -153,16 +52,54 @@ impl UpstreamPool {
         }
     }
 
-    fn ensure(&self, project: &Path, row: &UpstreamRow) -> Result<Arc<Mutex<LiveUpstream>>, String> {
+    pub(crate) fn status_report(&self, store: &EdictStore) -> BTreeMap<String, Value> {
+        let mut out = BTreeMap::new();
+        let live = self.live.lock().ok();
+        let errs = self.last_errors.lock().ok();
+        for u in &store.upstreams {
+            let status = if u.toggle == 0 {
+                json!({ "state": "disabled", "conformance": "unknown" })
+            } else if let Some(handle) = live.as_ref().and_then(|m| m.get(&u.id))
+                && let Ok(g) = handle.lock()
+            {
+                g.status_json()
+            } else if let Some(err) = errs.as_ref().and_then(|m| m.get(&u.id)) {
+                json!({ "state": "error", "conformance": "unknown", "error": err })
+            } else {
+                json!({ "state": "idle", "conformance": "unknown" })
+            };
+            out.insert(u.id.clone(), status);
+        }
+        out
+    }
+
+    fn ensure(
+        &self,
+        project: &Path,
+        row: &UpstreamRow,
+    ) -> Result<Arc<Mutex<LiveUpstream>>, String> {
         let mut map = self.live.lock().map_err(|_| "upstream pool poisoned")?;
         if let Some(existing) = map.get(&row.id)
             && existing.lock().is_ok_and(|g| g.cmd == row.cmd)
         {
             return Ok(Arc::clone(existing));
         }
-        let spawned = Arc::new(Mutex::new(LiveUpstream::spawn(project, row, &self.next_id)?));
-        map.insert(row.id.clone(), Arc::clone(&spawned));
-        Ok(spawned)
+        match LiveUpstream::spawn(project, row, &self.next_id) {
+            Ok(live) => {
+                if let Ok(mut errs) = self.last_errors.lock() {
+                    errs.remove(&row.id);
+                }
+                let spawned = Arc::new(Mutex::new(live));
+                map.insert(row.id.clone(), Arc::clone(&spawned));
+                Ok(spawned)
+            }
+            Err(e) => {
+                if let Ok(mut errs) = self.last_errors.lock() {
+                    errs.insert(row.id.clone(), e.clone());
+                }
+                Err(e)
+            }
+        }
     }
 
     fn drop_live(&self, id: &str) {
@@ -203,10 +140,17 @@ impl UpstreamPool {
     ) -> Option<Value> {
         self.reconcile(store);
         let mut owners: Vec<&UpstreamRow> = Vec::new();
-        for row in store.upstreams.iter().filter(|u| u.toggle != 0 && is_allowed(&u.allow, name)) {
+        for row in store
+            .upstreams
+            .iter()
+            .filter(|u| u.toggle != 0 && is_allowed(&u.allow, name))
+        {
             if let Ok(handle) = self.ensure(project, row)
                 && let Ok(guard) = handle.lock()
-                && guard.tools.iter().any(|t| t.get("name").and_then(Value::as_str) == Some(name))
+                && guard
+                    .tools
+                    .iter()
+                    .any(|t| t.get("name").and_then(Value::as_str) == Some(name))
             {
                 owners.push(row);
             }
@@ -235,7 +179,10 @@ impl UpstreamPool {
             ),
             Ok(v) => {
                 let result = v.get("result").cloned().unwrap_or_else(|| json!({}));
-                let is_err = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
+                let is_err = result
+                    .get("isError")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 (!is_err, result)
             }
             Err(e) => (
@@ -255,7 +202,11 @@ impl UpstreamPool {
         );
         otel.emit_log(
             if ok { "INFO" } else { "ERROR" },
-            &format!("mcp upstream/{} {name} -> {}", row.id, if ok { "ok" } else { "error" }),
+            &format!(
+                "mcp upstream/{} {name} -> {}",
+                row.id,
+                if ok { "ok" } else { "error" }
+            ),
         );
         Some(payload)
     }

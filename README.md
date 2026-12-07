@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/gunawanwijaya/edict/actions/workflows/ci.yml/badge.svg)](https://github.com/gunawanwijaya/edict/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/gunawanwijaya/edict?sort=semver)](https://github.com/gunawanwijaya/edict/releases)
-[![Coverage](https://img.shields.io/badge/coverage-95.10%25-brightgreen)](./Makefile)
+[![Coverage](https://img.shields.io/badge/coverage-93.80%25-brightgreen)](./Makefile)
 [![Unsafe](https://img.shields.io/badge/unsafe-forbidden-success)](./src/main.rs)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
 

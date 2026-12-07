@@ -18,28 +18,37 @@ env:
 
 jobs:
   gate:
-    name: edict self-test (build, laws, clippy, unit, e2e)
+    name: edict self-test (ui, build, laws, clippy, unit, e2e)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1[cite: 30]
 
-      - name: Cache Cargo & target
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Cache Cargo, UI & target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0[cite: 30]
         with:
           path: |
             ~/.cargo/bin/
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
+            .cache/
             target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-ui-${{ hashFiles('**/Cargo.lock', 'web/**') }}
           restore-keys: |
+            ${{ runner.os }}-cargo-ui-
             ${{ runner.os }}-cargo-
 
-      - name: Build release binary
+      - name: Pack UI assets into .cache/ui
         run: |
-          echo "::group::cargo build --release"
+          echo "::group::make ui"
+          make ui
+          echo "::endgroup::"
+
+      - name: Build release binary & check formatting
+        run: |
+          echo "::group::cargo fmt --check & cargo build --release"
+          cargo fmt --check
           cargo build --release
           echo "::endgroup::"
 
@@ -50,8 +59,8 @@ jobs:
           echo "::endgroup::"
 
           echo "::group::negative fail-closed check"
-          if ./target/release/edict --ci @ .edict-nonexistent; then
-            echo "ERROR: expected non-zero exit on missing edict dir" >&2
+          if ./target/release/edict --ci -f nonexistent.jsonl; then
+            echo "ERROR: expected non-zero exit on missing canon file" >&2
             exit 1
           fi
           echo "PASS: negative case failed closed"
@@ -63,7 +72,7 @@ jobs:
           cat target/release/edict.sha256
 
       - name: Upload release binary & checksum
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2[cite: 30]
         with:
           name: edict-linux-x86_64
           path: |

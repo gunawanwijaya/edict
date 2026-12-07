@@ -1,8 +1,14 @@
 @layer reset, tokens, base, layout, components;
 
 @layer reset {
-  *, *::before, *::after { box-sizing: border-box; }
-  [hidden] { display: none !important; }
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+  [hidden] {
+    display: none;
+  }
 }
 
 @layer tokens {
@@ -27,8 +33,12 @@
     --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   }
 
-  :root[data-theme="light"] { color-scheme: light; }
-  :root[data-theme="dark"] { color-scheme: dark; }
+  :root[data-theme="light"] {
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+  }
 
   :root[data-cvd="on"] {
     --green: light-dark(#005ab5, #38bdf8);
@@ -55,12 +65,25 @@
     flex-direction: column;
   }
 
-  code, pre, time, textarea, data, del, ins, figcaption, kbd {
+  code,
+  pre,
+  time,
+  textarea,
+  data,
+  del,
+  ins,
+  figcaption,
+  kbd {
     font-family: var(--mono);
     font-size: 0.85rem;
   }
 
-  code, time, p, [data-muted] { color: var(--muted); }
+  code,
+  time,
+  p,
+  [data-muted] {
+    color: var(--muted);
+  }
 
   svg[aria-hidden="true"] {
     display: inline-block;

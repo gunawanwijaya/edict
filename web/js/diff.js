@@ -3,7 +3,7 @@
 import { h } from "./dom.js";
 
 /**
- * @typedef {{ source: string, line: number, orig: number, next: number, raw: string }} StagedEdit
+ * @typedef {{ key: string, op: "toggle" | "replace" | "insert" | "delete", source: string, line: number, orig?: number, next?: number, raw: string, nextRaw?: string }} StagedEdit
  */
 
 const DIFF_CHARS_MAX = 120;
@@ -14,7 +14,6 @@ export function previewFlip(raw, next) {
 }
 
 /**
- * Isolate the exact mutated character span (common prefix + common suffix).
  * @param {string} before
  * @param {string} after
  */
@@ -23,12 +22,7 @@ export function splitDiff(before, after) {
   const minLen = Math.min(before.length, after.length);
   while (p < minLen && before.charCodeAt(p) === after.charCodeAt(p)) p++;
   let s = 0;
-  while (
-    s < minLen - p &&
-    before.charCodeAt(before.length - 1 - s) === after.charCodeAt(after.length - 1 - s)
-  ) {
-    s++;
-  }
+  while (s < minLen - p && before.charCodeAt(before.length - 1 - s) === after.charCodeAt(after.length - 1 - s)) s++;
   return {
     pre: before.slice(0, p),
     oldMid: before.slice(p, before.length - s),
@@ -38,17 +32,33 @@ export function splitDiff(before, after) {
 }
 
 /**
- * Count ONLY mutated diff characters (oldMid.length + nextMid.length):
- * - <= 120 diff chars: full single-line JSONL row `:3 [10,"law","sec/..."`
- * - > 120 diff chars: 2-line `-` / `+` block
  * @param {StagedEdit} edit
  * @param {boolean} multiFile
  */
 export function renderDiffHunk(edit, multiFile) {
-  const after = previewFlip(edit.raw, edit.next);
+  if (edit.op === "insert") {
+    return h("#diff-inline", null, {
+      loc: "+new",
+      pre: "",
+      old: "",
+      next: edit.nextRaw || edit.raw,
+      post: "",
+    });
+  }
+  if (edit.op === "delete") {
+    const loc = `${edit.source}:${edit.line}`;
+    return h("#diff-inline", null, {
+      loc,
+      pre: "",
+      old: edit.raw,
+      next: "",
+      post: "",
+    });
+  }
+  const after = edit.op === "replace" ? edit.nextRaw || edit.raw : previewFlip(edit.raw, edit.next ?? 0);
   const { pre, oldMid, nextMid, post } = splitDiff(edit.raw, after);
   const diffLen = oldMid.length + nextMid.length;
-  const loc = multiFile || edit.source !== "data.jsonl" ? `${edit.source}:${edit.line}` : `:${edit.line}`;
+  const loc = multiFile ? `${edit.source}:${edit.line}` : `:${edit.line}`;
 
   if (diffLen <= DIFF_CHARS_MAX) {
     return h("#diff-inline", null, {
@@ -59,7 +69,6 @@ export function renderDiffHunk(edit, multiFile) {
       post,
     });
   }
-
   return h("#diff-block", null, {
     loc: `${edit.source}:${edit.line}`,
     "pre-old": pre,

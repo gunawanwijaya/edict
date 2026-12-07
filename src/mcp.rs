@@ -1,10 +1,12 @@
 mod canon;
+mod fixtures;
 mod http;
 mod rpc;
 mod upstream;
 
 #[cfg(test)]
 pub(crate) use http::serve_http_loop;
+#[cfg(test)]
 pub(crate) use rpc::handle_jsonrpc;
 pub(crate) use upstream::UpstreamPool;
 
@@ -102,15 +104,23 @@ pub fn run_mcp(project: &Path, edict_dir: &Path, stdio_mode: bool) -> Result<(),
         }
         if let (Ok(req), Ok(store)) = (
             serde_json::from_str::<Value>(&line),
-            EdictStore::load(edict_dir),
+            EdictStore::load_or_empty(edict_dir),
         ) {
             let mut emit_notify = |n: &Value| {
                 let _ = writeln!(stdout, "{n}");
                 let _ = stdout.flush();
             };
-            if let Some(resp) =
-                handle_jsonrpc(&req, project, &store, &otel, &upstreams, &mut emit_notify)
-            {
+            let mut no_client = |_: &str, _: Value| Err("Client RPC requires SSE".to_string());
+            if let Some(resp) = rpc::handle_jsonrpc_ext(
+                &req,
+                project,
+                edict_dir,
+                &store,
+                &otel,
+                &upstreams,
+                &mut emit_notify,
+                &mut no_client,
+            ) {
                 let _ = writeln!(stdout, "{resp}");
                 let _ = stdout.flush();
             }

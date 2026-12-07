@@ -27,7 +27,9 @@ export function sendRum(kind, name, durMs = 0, ok = true, detail = "") {
         keepalive: true,
       });
     }
-  } catch { /* ignore telemetry errors */ }
+  } catch {
+    /* ignore telemetry errors */
+  }
 }
 
 /**

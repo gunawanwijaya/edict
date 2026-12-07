@@ -1,63 +1,73 @@
 #!/usr/bin/env sh
 set -eu
 
-SCHEMA_URL="https://raw.githubusercontent.com/gunawanwijaya/edict/main/schemas/v0.json"
-UI_BASE=""
-EDICT_DIR=".edict"
+REPO="gunawanwijaya/edict"
+VERSION="latest"
+INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/bin}"
+ARCHIVE_OVERRIDE=""
+SHASUMS_OVERRIDE=""
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --use) SCHEMA_URL="$2"; shift 2 ;;
-    --ui-base) UI_BASE="$2"; shift 2 ;;
-    --dir) EDICT_DIR="$2"; shift 2 ;;
+    --version) VERSION="$2"; shift 2 ;;
+    --dir) INSTALL_DIR="$2"; shift 2 ;;
+    --from-archive) ARCHIVE_OVERRIDE="$2"; shift 2 ;;
+    --shasums) SHASUMS_OVERRIDE="$2"; shift 2 ;;
+    -h|--help)
+      printf "Usage: install.sh [--version vX.Y.Z|latest] [--dir ~/.local/bin]\n"
+      exit 0
+      ;;
     *) echo "[ERROR] Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
-if [ -z "$UI_BASE" ]; then
-  UI_BASE="${SCHEMA_URL%/schemas/*}/.edict/mcp"
-fi
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
 
-if [ -e "$EDICT_DIR" ] && [ ! -d "$EDICT_DIR" ]; then
-  echo "[ERROR] $EDICT_DIR exists and is not a directory" >&2
-  exit 1
-fi
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/edict-install.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT INT TERM
 
-mkdir -p "$EDICT_DIR/mcp/css" "$EDICT_DIR/mcp/js" "$EDICT_DIR/.cache"
-
-if [ -e "$EDICT_DIR/schema.json" ]; then
-  echo "[WARN] $EDICT_DIR/schema.json already exists — skipping (remove manually to reset)"
+if [ -n "$ARCHIVE_OVERRIDE" ]; then
+  ASSET_NAME="$(basename "$ARCHIVE_OVERRIDE")"
+  cp "$ARCHIVE_OVERRIDE" "$TMP/$ASSET_NAME"
+  cp "$SHASUMS_OVERRIDE" "$TMP/SHA256SUMS"
 else
-  curl -fsSL "$SCHEMA_URL" -o "$EDICT_DIR/schema.json"
-  echo "[OK] Downloaded $EDICT_DIR/schema.json"
+  OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+  ARCH="$(uname -m)"
+  case "$OS" in
+    linux) OS_TAG="unknown-linux-gnu" ;;
+    darwin) OS_TAG="apple-darwin" ;;
+    *) echo "[ERROR] Unsupported OS: $OS" >&2; exit 1 ;;
+  esac
+  case "$ARCH" in
+    x86_64|amd64) ARCH_TAG="x86_64" ;;
+    aarch64|arm64) ARCH_TAG="aarch64" ;;
+    *) echo "[ERROR] Unsupported architecture: $ARCH" >&2; exit 1 ;;
+  esac
+  ASSET_NAME="edict-${ARCH_TAG}-${OS_TAG}.tar.gz"
+  if [ "$VERSION" = "latest" ]; then
+    BASE_URL="https://github.com/$REPO/releases/latest/download"
+  else
+    BASE_URL="https://github.com/$REPO/releases/download/$VERSION"
+  fi
+  curl -fsSL "$BASE_URL/$ASSET_NAME" -o "$TMP/$ASSET_NAME"
+  curl -fsSL "$BASE_URL/SHA256SUMS" -o "$TMP/SHA256SUMS"
 fi
 
-if [ -e "$EDICT_DIR/data.jsonl" ]; then
-  echo "[WARN] $EDICT_DIR/data.jsonl already exists — skipping (remove manually to reset)"
-else
-  printf '["./schema.json"]\n[1,"tool","verify","Run all active laws, ratchets, and gates",{},["edict"]]\n' > "$EDICT_DIR/data.jsonl"
-  echo "[OK] Initialized $EDICT_DIR/data.jsonl"
-fi
+EXPECTED="$(awk -v f="$ASSET_NAME" '$2 == f || $2 == "*"f {print $1; exit}' "$TMP/SHA256SUMS")"
+[ -n "$EXPECTED" ] || { echo "[ERROR] $ASSET_NAME missing from SHA256SUMS" >&2; exit 1; }
+ACTUAL="$(sha256_file "$TMP/$ASSET_NAME")"
+[ "$EXPECTED" = "$ACTUAL" ] || { echo "[ERROR] SHA-256 mismatch: expected $EXPECTED, got $ACTUAL" >&2; exit 1; }
 
-if [ -e "$EDICT_DIR/mcp/index.html" ]; then
-  echo "[WARN] $EDICT_DIR/mcp/index.html already exists — skipping UI bootstrap"
-else
-  for rel in \
-    index.html \
-    templates.html \
-    index.js \
-    css/controls.css \
-    css/layout.css \
-    css/panels.css \
-    css/tokens.css \
-    js/api.js \
-    js/diff.js \
-    js/dom.js \
-    js/rum.js \
-    js/state.js \
-    js/views.js
-  do
-    curl -fsSL "$UI_BASE/$rel" -o "$EDICT_DIR/mcp/$rel"
-  done
-  echo "[OK] Bootstrapped $EDICT_DIR/mcp/ workbench"
-fi
+mkdir -p "$INSTALL_DIR"
+tar -xzf "$TMP/$ASSET_NAME" -C "$TMP"
+install -m 0755 "$TMP/edict" "$INSTALL_DIR/edict"
+
+echo "[OK] Installed $INSTALL_DIR/edict (sha256: $ACTUAL)"
+"$INSTALL_DIR/edict" --version
+"$INSTALL_DIR/edict" --help

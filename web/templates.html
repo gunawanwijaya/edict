@@ -1,0 +1,616 @@
+<svg aria-hidden="true">
+  <symbol id="i-edict-logo" viewBox="0 0 32 32">
+    <rect width="32" height="32" rx="7" fill="#0a0a0a" stroke="#27272a" stroke-width="1.5" />
+    <rect x="6" y="7" width="20" height="4" rx="2" fill="#f5f5f5" />
+    <rect x="6" y="7" width="7" height="4" rx="2" fill="var(--green)" />
+    <rect x="6" y="14" width="16" height="4" rx="2" fill="#f5f5f5" />
+    <rect x="6" y="14" width="7" height="4" rx="2" fill="var(--red)" />
+    <rect x="6" y="21" width="20" height="4" rx="2" fill="#f5f5f5" />
+    <rect x="6" y="21" width="7" height="4" rx="2" fill="#71717a" />
+  </symbol>
+  <symbol
+    id="i-power-on"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="2.4"
+    stroke-linecap="round"
+  >
+    <line x1="12" y1="5" x2="12" y2="19" />
+  </symbol>
+  <symbol id="i-power-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+    <circle cx="12" cy="12" r="6.5" />
+  </symbol>
+  <symbol
+    id="i-search"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <circle cx="11" cy="11" r="7" />
+    <line x1="20" y1="20" x2="16.2" y2="16.2" />
+  </symbol>
+  <symbol
+    id="i-eye"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z" />
+    <circle cx="12" cy="12" r="3" />
+  </symbol>
+  <symbol
+    id="i-play"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <polygon points="6 4 20 12 6 20 6 4" />
+  </symbol>
+  <symbol
+    id="i-refresh"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+    <polyline points="21 3 21 9 15 9" />
+  </symbol>
+  <symbol
+    id="i-terminal"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <polyline points="4 17 10 11 4 5" />
+    <line x1="12" y1="19" x2="20" y2="19" />
+  </symbol>
+  <symbol
+    id="i-layers"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <polygon points="12 2 2 7 12 12 22 7 12 2" />
+    <polyline points="2 17 12 22 22 17" />
+    <polyline points="2 12 12 17 22 12" />
+  </symbol>
+  <symbol
+    id="i-check"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <polyline points="20 6 9 17 4 12" />
+  </symbol>
+  <symbol
+    id="i-undo"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <path d="M3 7v6h6" />
+    <path d="M21 17a9 9 0 0 0-15-6.7L3 13" />
+  </symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+    <line x1="12" y1="5" x2="12" y2="19" />
+    <line x1="5" y1="12" x2="19" y2="12" />
+  </symbol>
+  <symbol
+    id="i-edit"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <path d="M12 20h9" />
+    <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+  </symbol>
+  <symbol
+    id="i-trash"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <polyline points="3 6 5 6 21 6" />
+    <path d="M19 6l-1 14H6L5 6" />
+    <path d="M10 11v6m4-6v6" />
+  </symbol>
+  <symbol
+    id="i-sun"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <circle cx="12" cy="12" r="4" />
+    <path
+      d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"
+    />
+  </symbol>
+  <symbol
+    id="i-system"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <rect x="3" y="4" width="18" height="12" rx="2" />
+    <path d="M8 20h8m-4-4v4" />
+  </symbol>
+  <symbol
+    id="i-moon"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+  </symbol>
+</svg>
+
+<template id="io-switch">
+  <button type="button" role="switch" aria-checked="true" data-switch>
+    <span data-seg="off"
+      ><svg aria-hidden="true">
+        <use href="#i-power-off" />
+      </svg></span
+    >
+    <span data-seg="on"
+      ><svg aria-hidden="true">
+        <use href="#i-power-on" />
+      </svg></span
+    >
+  </button>
+</template>
+
+<template id="row-ops">
+  <span data-row-actions>
+    <button type="button" data-icon-btn title="Edit full JSONL row" data-ref="edit">
+      <svg aria-hidden="true">
+        <use href="#i-edit" />
+      </svg>
+    </button>
+    <button type="button" data-icon-btn data-danger title="Stage row deletion" data-ref="del">
+      <svg aria-hidden="true">
+        <use href="#i-trash" />
+      </svg>
+    </button>
+  </span>
+</template>
+
+<template id="diff-inline">
+  <figure data-hunk="inline">
+    <code data-loc data-ref="loc"></code>
+    <code data-code
+      ><span data-ref="pre"></span><del data-ref="old"></del><ins data-ref="next"></ins
+      ><span data-ctx data-ref="post"></span></code
+    >
+  </figure>
+</template>
+
+<template id="diff-block">
+  <figure data-hunk="block">
+    <figcaption data-ref="loc"></figcaption>
+    <div data-line="old">
+      <span data-sign>-</span
+      ><code data-code
+        ><span data-ref="pre-old"></span><del data-ref="old"></del><span data-ctx data-ref="post-old"></span></code
+      >
+    </div>
+    <div data-line="next">
+      <span data-sign>+</span
+      ><code data-code
+        ><span data-ref="pre-next"></span><ins data-ref="next"></ins><span data-ctx data-ref="post-next"></span></code
+      >
+    </div>
+  </figure>
+</template>
+
+<template id="shell">
+  <header>
+    <div data-group="brand">
+      <svg data-logo aria-hidden="true">
+        <use href="#i-edict-logo" />
+      </svg>
+      <strong>edict</strong>
+      <code data-ref="project"></code>
+      <code data-ref="canon-file"></code>
+    </div>
+    <div data-group="actions">
+      <output data-pill data-ref="vcs">vcs: ...</output>
+      <output data-pill data-ref="dirty" hidden>uncommitted</output>
+      <output data-pill data-ref="mode">mcp: ...</output>
+      <button
+        type="button"
+        aria-pressed="false"
+        aria-label="Color-blind safe palette (Alt+C)"
+        title="Color-blind safe palette (Alt+C)"
+        data-cvd-btn
+        data-ref="cvd-toggle"
+      >
+        <svg aria-hidden="true">
+          <use href="#i-eye" />
+        </svg><span>CVD</span>
+      </button>
+      <fieldset aria-label="Theme" data-segmented="icon" data-ref="theme-group">
+        <button type="button" aria-pressed="false" aria-label="Light theme" title="Light" data-ref="theme-light">
+          <svg aria-hidden="true">
+            <use href="#i-sun" />
+          </svg>
+        </button>
+        <button type="button" aria-pressed="true" aria-label="System theme" title="System" data-ref="theme-auto">
+          <svg aria-hidden="true">
+            <use href="#i-system" />
+          </svg>
+        </button>
+        <button type="button" aria-pressed="false" aria-label="Dark theme" title="Dark" data-ref="theme-dark">
+          <svg aria-hidden="true">
+            <use href="#i-moon" />
+          </svg>
+        </button>
+      </fieldset>
+      <button type="button" title="Stage new JSONL row" data-ref="new-row">
+        <svg aria-hidden="true">
+          <use href="#i-plus" />
+        </svg><span>Add Row</span>
+      </button>
+      <button type="button" title="Reload /api/edict (Alt+R)" data-ref="reload">
+        <svg aria-hidden="true">
+          <use href="#i-refresh" />
+        </svg><span>Reload</span>
+      </button>
+    </div>
+  </header>
+
+  <nav aria-label="Workbench sections" data-ref="tablist">
+    <button role="tab" aria-selected="true" data-active type="button" title="Overview (Alt+1)" data-ref="tab-overview">
+      <svg aria-hidden="true">
+        <use href="#i-layers" />
+      </svg><span>Overview</span>
+    </button>
+    <button role="tab" aria-selected="false" type="button" title="Agent Simulator (Alt+2)" data-ref="tab-sim">
+      <svg aria-hidden="true">
+        <use href="#i-terminal" />
+      </svg><span>Agent Simulator</span>
+    </button>
+  </nav>
+
+  <main>
+    <aside role="status" data-ref="seed-banner" hidden>
+      <div>
+        <strong data-ref="seed-title">No .edict.jsonl on disk yet.</strong
+        ><span data-ref="seed-desc">Starter presets detected for your stack are ready to stage.</span>
+      </div>
+      <button type="button" data-variant="primary" data-ref="seed-stage">
+        <svg aria-hidden="true">
+          <use href="#i-plus" />
+        </svg><span>Stage Starter Presets</span>
+      </button>
+    </aside>
+
+    <article data-ref="composer" hidden>
+      <div data-head>
+        <h2 data-ref="comp-title">Stage JSONL Row</h2>
+        <code data-ref="comp-loc"></code>
+      </div>
+      <form data-ref="comp-form">
+        <label
+          ><span>Row JSON Array (toggle 0=off, 1=on)</span><input
+            type="text"
+            name="raw_row"
+            spellcheck="false"
+            autocomplete="off"
+            data-ref="comp-input"
+          ></label
+        >
+        <div data-form-actions>
+          <button type="submit" data-variant="primary">
+            <svg aria-hidden="true">
+              <use href="#i-check" />
+            </svg><span>Stage Row</span>
+          </button>
+          <button type="button" data-ref="comp-preset-law">+ Law template</button>
+          <button type="button" data-ref="comp-preset-gate">+ Gate template</button>
+          <button type="button" data-ref="comp-preset-tool">+ Tool template</button>
+          <button type="button" data-ref="comp-cancel">Cancel</button>
+        </div>
+      </form>
+    </article>
+
+    <div data-stage-curtain data-ref="stage-bar" hidden>
+      <aside data-stagebar>
+        <div data-stage-head>
+          <div>
+            <strong data-ref="stage-count">0 staged changes</strong
+            ><code data-ref="stage-msg">Draft saved locally</code>
+          </div>
+          <div data-group="stage-actions">
+            <button type="button" data-ref="stage-discard">
+              <svg aria-hidden="true">
+                <use href="#i-undo" />
+              </svg><span>Discard</span>
+            </button>
+            <button type="button" data-variant="primary" title="Apply staged edits (Ctrl+Enter)" data-ref="stage-save">
+              <svg aria-hidden="true">
+                <use href="#i-check" />
+              </svg>
+              <span data-ref="stage-save-label">Apply to .edict.jsonl</span>
+            </button>
+          </div>
+        </div>
+        <div data-diff data-ref="stage-diff"></div>
+      </aside>
+    </div>
+    <section data-template="overview" data-ref="panel-overview"></section>
+    <section data-template="sim" data-ref="panel-sim" hidden></section>
+  </main>
+</template>
+
+<template id="overview">
+  <div data-layout="stats">
+    <article><small>Total Lines</small><data data-metric data-ref="stat-lines">0</data></article>
+    <article><small>Active Laws</small><data data-metric data-ref="stat-laws">0</data></article>
+    <article><small>Active Gates</small><data data-metric data-ref="stat-gates">0</data></article>
+    <article><small>Active Tools</small><data data-metric data-ref="stat-tools">0</data></article>
+    <article><small>Upstreams</small><data data-metric data-ref="stat-upstreams">0</data></article>
+  </div>
+
+  <search data-filterbar>
+    <svg aria-hidden="true">
+      <use href="#i-search" />
+    </svg>
+    <input
+      type="search"
+      name="filter"
+      placeholder="Filter laws, gates, tools, upstreams, decisions..."
+      autocomplete="off"
+      spellcheck="false"
+      aria-label="Filter governance rows"
+      data-ref="filter-input"
+    >
+    <output data-pill data-ref="filter-count" hidden></output>
+    <kbd data-ref="filter-kbd">Ctrl K</kbd>
+  </search>
+
+  <aside role="status" data-ref="filter-empty" hidden>
+    <strong data-ref="filter-empty-msg">No matching rows.</strong><span>Press <code>Esc</code> to clear.</span>
+  </aside>
+
+  <article data-ref="card-laws">
+    <div data-head>
+      <h2>Laws</h2>
+      <code>static regex rules</code>
+    </div>
+    <div data-scroll>
+      <table>
+        <thead>
+          <tr>
+            <th>Switch</th>
+            <th>ID</th>
+            <th>Severity</th>
+            <th>Scope</th>
+            <th>Rule</th>
+            <th>Source</th>
+            <th>Ops</th>
+          </tr>
+        </thead>
+        <tbody data-ref="tbody-laws"></tbody>
+      </table>
+    </div>
+  </article>
+  <article data-ref="card-gates">
+    <div data-head>
+      <h2>Gates &amp; Ratchets</h2>
+      <code>read-only worktree verified</code>
+    </div>
+    <div data-scroll>
+      <table>
+        <thead>
+          <tr>
+            <th>Switch</th>
+            <th>Kind</th>
+            <th>ID</th>
+            <th>Command / Ceiling</th>
+            <th>Source</th>
+            <th>Ops</th>
+          </tr>
+        </thead>
+        <tbody data-ref="tbody-gates"></tbody>
+      </table>
+    </div>
+  </article>
+  <article data-ref="card-tools">
+    <div data-head>
+      <h2>MCP Tools</h2>
+      <code>JSON-RPC 2.0 exposed</code>
+    </div>
+    <div data-scroll>
+      <table>
+        <thead>
+          <tr>
+            <th>Switch</th>
+            <th>Name</th>
+            <th>Description</th>
+            <th>Source</th>
+            <th>Ops</th>
+          </tr>
+        </thead>
+        <tbody data-ref="tbody-tools"></tbody>
+      </table>
+    </div>
+  </article>
+  <article data-ref="card-upstreams">
+    <div data-head>
+      <h2>MCP Upstreams</h2>
+      <code>stdio proxy + conformance hint</code>
+    </div>
+    <div data-scroll>
+      <table>
+        <thead>
+          <tr>
+            <th>Switch</th>
+            <th>ID</th>
+            <th>Conformance</th>
+            <th>Allowlist</th>
+            <th>Source</th>
+            <th>Ops</th>
+          </tr>
+        </thead>
+        <tbody data-ref="tbody-upstreams"></tbody>
+      </table>
+    </div>
+  </article>
+  <article data-ref="card-decisions">
+    <div data-head>
+      <h2>Decision Log</h2>
+      <code>append-only</code>
+    </div>
+    <div data-scroll>
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Switch</th>
+            <th>Summary</th>
+            <th>Reason</th>
+            <th>Date</th>
+            <th>Ops</th>
+          </tr>
+        </thead>
+        <tbody data-ref="tbody-decisions"></tbody>
+      </table>
+    </div>
+  </article>
+</template>
+
+<template id="sim">
+  <aside role="status" data-ref="sim-disabled" hidden>
+    <strong>POST /mcp is disabled in --stdio mode.</strong
+    ><span>Restart with <code>edict mcp</code> to execute live JSON-RPC calls.</span>
+  </aside>
+  <div data-layout="split">
+    <article>
+      <div data-head>
+        <h2>Invoke Tool (POST /mcp)</h2>
+        <code data-ref="sim-latency"></code>
+      </div>
+      <form data-ref="sim-form">
+        <label><span>Tool</span><select name="tool" required data-ref="sim-tool"></select></label>
+        <p data-ref="sim-desc">No active tools defined.</p>
+        <label
+          ><span>Arguments (JSON object)</span
+          ><textarea name="arguments" rows="5" spellcheck="false" data-ref="sim-args">{}</textarea></label
+        >
+        <div>
+          <button type="submit" data-variant="primary" title="Run tools/call (Ctrl+Enter)" data-ref="sim-run">
+            <svg aria-hidden="true">
+              <use href="#i-play" />
+            </svg><span>Run tools/call</span>
+          </button>
+        </div>
+      </form>
+    </article>
+    <article>
+      <div data-head>
+        <h2>JSON-RPC Transcript</h2>
+        <output data-pill data-state="idle" data-ref="sim-status">idle</output>
+      </div>
+      <pre data-ref="sim-out">Select a tool and run tools/call to inspect the live JSON-RPC response.</pre>
+    </article>
+  </div>
+</template>
+
+<template id="law-row">
+  <tr>
+    <td data-ref="switch"></td>
+    <td><strong data-ref="id"></strong></td>
+    <td><data data-badge data-ref="severity"></data></td>
+    <td><code data-ref="include"></code></td>
+    <td data-muted data-ref="title"></td>
+    <td><code data-ref="source"></code></td>
+    <td data-ref="ops"></td>
+  </tr>
+</template>
+
+<template id="gate-row">
+  <tr>
+    <td data-ref="switch"></td>
+    <td><data data-badge data-ref="kind"></data></td>
+    <td><strong data-ref="id"></strong></td>
+    <td><code data-ref="detail"></code></td>
+    <td><code data-ref="source"></code></td>
+    <td data-ref="ops"></td>
+  </tr>
+</template>
+
+<template id="tool-row">
+  <tr>
+    <td data-ref="switch"></td>
+    <td><strong data-ref="name"></strong></td>
+    <td data-muted data-ref="desc"></td>
+    <td><code data-ref="source"></code></td>
+    <td data-ref="ops"></td>
+  </tr>
+</template>
+
+<template id="upstream-row">
+  <tr>
+    <td data-ref="switch"></td>
+    <td><strong data-ref="id"></strong></td>
+    <td><data data-badge data-ref="conf"></data></td>
+    <td><code data-ref="allow"></code></td>
+    <td><code data-ref="source"></code></td>
+    <td data-ref="ops"></td>
+  </tr>
+</template>
+
+<template id="decision-row">
+  <tr>
+    <td><code data-ref="seq"></code></td>
+    <td data-ref="switch"></td>
+    <td><strong data-ref="summary"></strong></td>
+    <td data-muted data-ref="reason"></td>
+    <td><time data-ref="ts"></time></td>
+    <td data-ref="ops"></td>
+  </tr>
+</template>
+
+<template id="option">
+  <option data-ref="opt"></option>
+</template>

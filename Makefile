@@ -15,6 +15,86 @@ K6_VER      ?= v0.54.0
 ESBUILD_VER ?= 0.28.2
 BIOME_VER   ?= 2.6.10
 
+ifneq ($(strip $(OTEL)),)
+export OTEL_EXPORTER_OTLP_ENDPOINT := $(strip $(OTEL))
+else
+unexport OTEL_EXPORTER_OTLP_ENDPOINT
+endif
+
+help: ## Show all Make targets and flags
+	@printf "\033[1mTargets (make <target> [FLAG=val]):\033[0m\n"
+	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
+	@printf "\n\033[1mFlags:\033[0m\n"
+	@printf "  \033[33m%-18s\033[0m \033[90m[%s]\033[0m %s\n" "BARE_BIN" "$(BARE_BIN)" "Path to compiled bare edict binary"
+	@printf "  \033[33m%-18s\033[0m \033[90m[%s]\033[0m %s\n" "BIN" "$(BIN)" "Path to compiled edict-mcp binary"
+	@printf "  \033[33m%-18s\033[0m \033[90m[%s]\033[0m %s\n" "PROJECT" "$(PROJECT)" "Target project directory"
+	@printf "  \033[33m%-18s\033[0m \033[90m[%s]\033[0m %s\n" "OTEL" "$(if $(strip $(OTEL)),$(OTEL),skipped)" "OTLP/HTTP endpoint (empty = skip OTel)"
+	@printf "  \033[33m%-18s\033[0m \033[90m[%s]\033[0m %s\n" "K6_VER" "$(K6_VER)" "Grafana k6 release tag"
+	@printf "  \033[33m%-18s\033[0m \033[90m[%s]\033[0m %s\n" "ESBUILD_VER" "$(ESBUILD_VER)" "esbuild package version"
+	@printf "  \033[33m%-18s\033[0m \033[90m[%s]\033[0m %s\n" "BIOME_VER" "$(BIOME_VER)" "Biome release version"
+
+$(CACHE_BIN)/esbuild:
+	@set -eu; \
+	mkdir -p "$(CACHE_BIN)"; \
+	OS="$$(uname -s | tr '[:upper:]' '[:lower:]')"; \
+	ARCH="$$(uname -m)"; \
+	case "$$ARCH" in x86_64|amd64) ARCH="x64" ;; aarch64|arm64) ARCH="arm64" ;; esac; \
+	PKG="$$OS-$$ARCH"; \
+	URL="https://registry.npmjs.org/@esbuild/$${PKG}/-/$${PKG}-$(ESBUILD_VER).tgz"; \
+	printf "[cache] downloading esbuild $(ESBUILD_VER) (%s) -> .cache/bin/esbuild\n" "$$PKG"; \
+	TMP="$$(mktemp -d)"; trap 'rm -rf "$$TMP"' EXIT; \
+	curl -fsSL "$$URL" -o "$$TMP/esbuild.tgz"; \
+	tar -xzf "$$TMP/esbuild.tgz" -C "$$TMP"; \
+	mv "$$TMP/package/bin/esbuild" "$(CACHE_BIN)/esbuild"; \
+	chmod +x "$(CACHE_BIN)/esbuild"
+
+$(CACHE_BIN)/biome:
+	@set -eu; \
+	mkdir -p "$(CACHE_BIN)"; \
+	OS="$$(uname -s | tr '[:upper:]' '[:lower:]')"; \
+	ARCH="$$(uname -m)"; \
+	case "$$OS" in \
+	  linux)  bm_os="linux" ;; \
+	  darwin) bm_os="darwin" ;; \
+	  *) echo "Unsupported OS for biome: $$OS" >&2; exit 1 ;; \
+	esac; \
+	case "$$ARCH" in \
+	  x86_64|amd64) bm_arch="x64" ;; \
+	  aarch64|arm64) bm_arch="arm64" ;; \
+	  *) echo "Unsupported arch for biome: $$ARCH" >&2; exit 1 ;; \
+	esac; \
+	ASSET="biome-$${bm_os}-$${bm_arch}"; \
+	URL="https://github.com/biomejs/biome/releases/download/@biomejs/biome@$(BIOME_VER)/$${ASSET}"; \
+	printf "[cache] downloading biome $(BIOME_VER) (%s) -> .cache/bin/biome\n" "$$ASSET"; \
+	TMP="$$(mktemp -d)"; trap 'rm -rf "$$TMP"' EXIT; \
+	curl -fsSL "$$URL" -o "$$TMP/biome"; \
+	mv "$$TMP/biome" "$(CACHE_BIN)/biome"; \
+	chmod +x "$(CACHE_BIN)/biome"
+
+$(CACHE_BIN)/mcp-conformance:
+	@mkdir -p "$(CACHE_BIN)" "$(CACHE_DIR)/npm"
+	@printf "[cache] installing @modelcontextprotocol/conformance -> .cache/bin/mcp-conformance\n"
+	@npm install --prefix "$(CACHE_DIR)/npm" --no-audit --no-fund @modelcontextprotocol/conformance
+	@BIN_NAME="$$(ls "$(CACHE_DIR)/npm/node_modules/.bin" | head -n 1)"; \
+	ln -sf "$(CACHE_DIR)/npm/node_modules/.bin/$$BIN_NAME" "$(CACHE_BIN)/mcp-conformance"
+
+$(CACHE_BIN)/k6:
+	@set -eu; \
+	mkdir -p "$(CACHE_BIN)"; \
+	OS="$$(uname -s | tr '[:upper:]' '[:lower:]')"; \
+	ARCH="$$(uname -m)"; \
+	case "$$ARCH" in x86_64) ARCH="amd64" ;; aarch64|arm64) ARCH="arm64" ;; esac; \
+	EXT="tar.gz"; [ "$$OS" = "darwin" ] && EXT="zip"; \
+	URL="https://github.com/grafana/k6/releases/download/$(K6_VER)/k6-$(K6_VER)-$${OS}-$${ARCH}.$${EXT}"; \
+	printf "[cache] downloading %s -> .cache/bin/k6\n" "$$URL"; \
+	TMP="$$(mktemp -d)"; trap 'rm -rf "$$TMP"' EXIT; \
+	curl -fsSL "$$URL" -o "$$TMP/k6.$$EXT"; \
+	if [ "$$EXT" = "zip" ]; then unzip -q "$$TMP/k6.zip" -d "$$TMP"; else tar -xzf "$$TMP/k6.tar.gz" -C "$$TMP"; fi; \
+	mv "$$TMP/k6-$(K6_VER)-$${OS}-$${ARCH}/k6" "$(CACHE_BIN)/k6"; \
+	chmod +x "$(CACHE_BIN)/k6"
+
+tools: $(CACHE_BIN)/esbuild $(CACHE_BIN)/biome $(CACHE_BIN)/mcp-conformance $(CACHE_BIN)/k6 ## Warm .cache/bin/* binaries for local dev & CI
+
 ui: $(CACHE_BIN)/esbuild ## Bundle & minify crates/edict-mcp/web/* into ui.min.html
 	@ESBUILD_BIN="$(CACHE_BIN)/esbuild" node ./$(MCP_DIR)/web/bundler.mjs
 
@@ -39,6 +119,17 @@ coverage: ui ## Merge unit + E2E coverage across workspace, enforce >= 90% lines
 format: $(CACHE_BIN)/biome ## Format Rust workspace and crates/edict-mcp/web/*
 	@cargo fmt --all
 	@cd $(MCP_DIR)/web && "$(CACHE_BIN)/biome" check --write .
+
+hooks: ## Activate versioned .githooks/ (pre-commit + pre-push)
+	@chmod +x .githooks/pre-commit .githooks/pre-push
+	@git config core.hooksPath .githooks
+	@echo "[hooks] core.hooksPath -> .githooks (active)"
+
+test-unit: ui ## Run Rust workspace unit tests only
+	@cargo test --workspace
+
+test-e2e: build ## Run POSIX shell E2E test suite (isolated temp repos)
+	@BARE_BIN="$(BARE_BIN)" EDICT_BIN="$(BIN)" sh ./tests/e2e.sh
 
 check-conformance: build $(CACHE_BIN)/mcp-conformance ## Run all 32 MCP conformance scenarios
 	@set -eu; \
@@ -75,3 +166,11 @@ lgtm: ## Launch local Grafana LGTM + Pyroscope + Prometheus stack
 	  -v "$$PWD/$(MCP_DIR)/observability/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/edict.yaml:ro" \
 	  -v "$$PWD/$(MCP_DIR)/observability/edict-dashboard.json:/otel-lgtm/grafana/conf/provisioning/dashboards/edict/edict-dashboard.json:ro" \
 	  grafana/otel-lgtm
+
+load: $(CACHE_BIN)/k6 ## Run cached k6 load test against 127.0.0.1:4200 and push metrics to Prometheus :9090
+	@K6_PROMETHEUS_RW_SERVER_URL=http://127.0.0.1:9090/api/v1/write \
+	  K6_PROMETHEUS_RW_TREND_STATS="p(95),avg" \
+	  "$(CACHE_BIN)/k6" run -o experimental-prometheus-rw tests/load.js
+
+clean: ## Remove Cargo build artifacts (keeps .cache/bin & .cache/ui; rm -rf .cache to purge)
+	@cargo clean

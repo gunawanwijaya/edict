@@ -5,7 +5,7 @@ use tiny_http::{Header, Request, Response, Server};
 const MCP_PORT_START: u16 = 4200;
 const MCP_PORT_END: u16 = 4299;
 
-include!("../../../.cache/ui/ui_csp.rs");
+include!("../ui_csp.rs");
 
 pub(super) fn respond_with_ct<R: Read>(req: Request, mut resp: Response<R>, ct: &str) {
     let headers = [

@@ -4,6 +4,7 @@ pub use vcs::VcsKind;
 
 use crate::model::{EdictStore, LawMode};
 use crate::otel::{OtelClient, timestamp_ns};
+use edict::{BareOps, EdictErr, EdictResult, Law, LawBook, Validator, op_equal, op_within};
 use ignore::WalkBuilder;
 use regex::Regex;
 use serde_json::json;
@@ -16,6 +17,73 @@ pub struct Verdict {
     pub ok: bool,
     pub errors: Vec<String>,
     pub advisories: Vec<String>,
+}
+
+enum McpRule {
+    Bounds(i64, i64),
+    ForbidRegex { inc: Regex, exc: Option<Regex>, pat: Regex },
+}
+
+#[derive(Clone)]
+enum McpInput<'a> {
+    Count(i64),
+    File { rel: &'a str, text: &'a str },
+}
+
+#[derive(Debug, Clone)]
+enum McpResp {
+    Pass,
+    RegexHit { line_no: usize },
+}
+
+impl From<&McpInput<'_>> for McpResp {
+    fn from(_: &McpInput<'_>) -> Self {
+        Self::Pass
+    }
+}
+
+impl BareOps<McpInput<'_>> for McpRule {
+    fn eq_check(&self, user: &McpInput<'_>) -> Result<bool, &'static str> {
+        match (self, user) {
+            (Self::Bounds(lo, hi), McpInput::Count(n)) => Ok(op_equal(lo, hi) && op_equal(lo, n)),
+            _ => Err("E_EQ_TYPE"),
+        }
+    }
+
+    fn within_check(&self, user: &McpInput<'_>) -> Result<bool, &'static str> {
+        match (self, user) {
+            (Self::Bounds(lo, hi), McpInput::Count(n)) => op_within(lo, hi, n),
+            _ => Err("E_WITHIN_TYPE"),
+        }
+    }
+}
+
+struct McpMux;
+
+impl Validator<McpRule, McpInput<'_>, McpResp> for McpMux {
+    fn validate(&self, op: &str, args: &McpRule, user: &McpInput<'_>) -> EdictResult<McpResp> {
+        match (op, args, user) {
+            (
+                "law.forbid_regex",
+                McpRule::ForbidRegex { inc, exc, pat },
+                McpInput::File { rel, text },
+            ) => {
+                if !inc.is_match(rel) || exc.as_ref().is_some_and(|e| e.is_match(rel)) {
+                    return Ok(McpResp::Pass);
+                }
+                if let Some(m) = pat.find(text) {
+                    let line_no = text[..m.start()].bytes().filter(|&b| b == b'\n').count() + 1;
+                    return Err(EdictErr {
+                        code: 10,
+                        err: "E_LAW_REGEX",
+                        resp: Some(McpResp::RegexHit { line_no }),
+                    });
+                }
+                Ok(McpResp::Pass)
+            }
+            _ => edict::validate(op, args, user),
+        }
+    }
 }
 
 fn command_available(project: &Path, bin: &str) -> bool {
@@ -36,31 +104,6 @@ fn canon_skip_set(store: &EdictStore) -> BTreeSet<String> {
     skip
 }
 
-fn compile_laws<'a>(
-    store: &'a EdictStore,
-    errors: &mut Vec<String>,
-) -> Vec<(&'a crate::model::LawRow, Regex, Regex, Regex)> {
-    let mut out = Vec::new();
-    for law in store
-        .laws
-        .iter()
-        .filter(|l| l.toggle != 0 && !l.pattern.is_empty())
-    {
-        match (
-            Regex::new(&law.include),
-            Regex::new(&law.exclude),
-            Regex::new(&law.pattern),
-        ) {
-            (Ok(inc), Ok(exc), Ok(pat)) => out.push((law, inc, exc, pat)),
-            _ => errors.push(format!(
-                "LAW_REGEX_INVALID [{}]: check include/exclude/pattern",
-                law.id
-            )),
-        }
-    }
-    out
-}
-
 pub fn run_all_gates(project: &Path, store: &EdictStore, otel: &OtelClient) -> Verdict {
     let t0 = timestamp_ns();
     let (mut errors, mut advisories) = (Vec::new(), Vec::new());
@@ -76,15 +119,41 @@ pub fn run_all_gates(project: &Path, store: &EdictStore, otel: &OtelClient) -> V
     }
     if !errors.is_empty() {
         otel.emit_span("edict.ci", t0, timestamp_ns(), false, json!([]));
-        return Verdict {
-            ok: false,
-            errors,
-            advisories,
-        };
+        return Verdict { ok: false, errors, advisories };
     }
 
-    let compiled_laws = compile_laws(store, &mut errors);
-    if !compiled_laws.is_empty() {
+    let mut book = LawBook::new();
+    let mux = McpMux;
+    let mut active_laws = Vec::new();
+
+    for (idx, law) in store
+        .laws
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.toggle != 0 && !l.pattern.is_empty())
+    {
+        let exc = (!law.exclude.is_empty() && law.exclude != "^$")
+            .then(|| Regex::new(&law.exclude))
+            .transpose();
+        match (Regex::new(&law.include), exc, Regex::new(&law.pattern)) {
+            (Ok(inc), Ok(exc), Ok(pat)) => {
+                let key = format!("law:{idx}");
+                let _ = book.amend([Law {
+                    id: key.clone(),
+                    on: 1,
+                    op: "law.forbid_regex".into(),
+                    args: McpRule::ForbidRegex { inc, exc, pat },
+                }]);
+                active_laws.push((key, law));
+            }
+            _ => errors.push(format!(
+                "LAW_REGEX_INVALID [{}]: check include/exclude/pattern",
+                law.id
+            )),
+        }
+    }
+
+    if !active_laws.is_empty() {
         let skip_files = canon_skip_set(store);
         let walker = WalkBuilder::new(project)
             .hidden(false)
@@ -112,14 +181,13 @@ pub fn run_all_gates(project: &Path, store: &EdictStore, otel: &OtelClient) -> V
             let Ok(text) = fs::read_to_string(entry.path()) else {
                 continue;
             };
-            for (law, inc, exc, pat) in &compiled_laws {
-                if !inc.is_match(&rel_str)
-                    || (!law.exclude.is_empty() && law.exclude != "^$" && exc.is_match(&rel_str))
+            let inp = McpInput::File { rel: &rel_str, text: &text };
+            for (key, law) in &active_laws {
+                if let Err(EdictErr {
+                    resp: Some(McpResp::RegexHit { line_no }),
+                    ..
+                }) = book.check(&mux, key, &inp)
                 {
-                    continue;
-                }
-                if let Some(m) = pat.find(&text) {
-                    let line_no = text[..m.start()].bytes().filter(|&b| b == b'\n').count() + 1;
                     let msg = format!(
                         "{rel_str}:{line_no} [law/{}] {} — {} ({})",
                         law.id, law.title, law.spec, law.source_file
@@ -134,10 +202,17 @@ pub fn run_all_gates(project: &Path, store: &EdictStore, otel: &OtelClient) -> V
         }
     }
 
-    for r in store.ratchets.iter().filter(|r| r.toggle != 0) {
+    for (idx, r) in store.ratchets.iter().enumerate().filter(|(_, r)| r.toggle != 0) {
+        let key = format!("ratchet:{idx}");
+        let _ = book.amend([Law {
+            id: key.clone(),
+            on: 1,
+            op: "within".into(),
+            args: McpRule::Bounds(0, r.max as i64),
+        }]);
         if let Ok(text) = fs::read_to_string(project.join(&r.file)) {
-            let count = text.matches(&r.kind).count() as u64;
-            if count > r.max {
+            let count = text.matches(&r.kind).count() as i64;
+            if book.check(&mux, &key, &McpInput::Count(count)).is_err() {
                 errors.push(format!(
                     "{}:1 [ratchet/{}] count {} exceeds ceiling {} (source: {})",
                     r.file, r.kind, count, r.max, r.source_file
@@ -208,9 +283,5 @@ pub fn run_all_gates(project: &Path, store: &EdictStore, otel: &OtelClient) -> V
     } else {
         otel.emit_log("ERROR", &errors.join("\n"));
     }
-    Verdict {
-        ok,
-        errors,
-        advisories,
-    }
+    Verdict { ok, errors, advisories }
 }

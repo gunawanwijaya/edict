@@ -1,0 +1,25 @@
+[package]
+name = "edict"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Zero-dependency, format-agnostic law & gate mux engine (native + wasm32)"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "edict"
+path = "src/bin/edict.rs"
+required-features = ["cli"]
+
+[features]
+default  = ["std", "csv", "cli"]
+std      = []
+csv      = []
+cli      = ["std", "csv"]
+async    = []
+wasm-abi = ["std"]
+
+[dependencies]

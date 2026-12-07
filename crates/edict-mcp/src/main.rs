@@ -31,7 +31,15 @@ fn parse_args_from(raw: &[String], env_no_color: bool) -> Result<CliArgs, String
     let mut i = 0;
     while i < raw.len() {
         match raw[i].as_str() {
-            "mcp" if i == 0 => mcp = true,
+            "serve" if i == 0 => {
+                mcp = true;
+                stdio = true; // Default transport for `edict-mcp serve`!
+            }
+            "check" if i == 0 => {
+                mcp = false;
+            }
+            "mcp" if i == 0 => mcp = true, // Legacy compat for existing unit/e2e tests
+            "--http" => stdio = false,     // Switches `edict-mcp serve --http` to :4200+ HTTP/SSE
             "--stdio" => stdio = true,
             "--no-color" | "--ci" => no_color = true,
             "@" | "-f" | "--file" => {

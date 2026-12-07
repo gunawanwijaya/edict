@@ -110,9 +110,14 @@ dependencies = [
 
 [[package]]
 name = "edict"
-version = "0.2.0"
+version = "0.3.0"
+
+[[package]]
+name = "edict-mcp"
+version = "0.3.0"
 dependencies = [
  "ctrlc",
+ "edict",
  "ignore",
  "regex",
  "serde",

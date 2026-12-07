@@ -64,10 +64,19 @@ EXPECTED="$(awk -v f="$ASSET_NAME" '$2 == f || $2 == "*"f {print $1; exit}' "$TM
 ACTUAL="$(sha256_file "$TMP/$ASSET_NAME")"
 [ "$EXPECTED" = "$ACTUAL" ] || { echo "[ERROR] SHA-256 mismatch: expected $EXPECTED, got $ACTUAL" >&2; exit 1; }
 
+# Replace the bottom 6 lines of install.sh (from `mkdir -p "$INSTALL_DIR"` down) with:
 mkdir -p "$INSTALL_DIR"
 tar -xzf "$TMP/$ASSET_NAME" -C "$TMP"
-install -m 0755 "$TMP/edict" "$INSTALL_DIR/edict"
 
-echo "[OK] Installed $INSTALL_DIR/edict (sha256: $ACTUAL)"
-"$INSTALL_DIR/edict" --version
-"$INSTALL_DIR/edict" --help
+INSTALLED_MAIN=""
+for bin_name in edict edict-mcp; do
+  if [ -f "$TMP/$bin_name" ]; then
+    install -m 0755 "$TMP/$bin_name" "$INSTALL_DIR/$bin_name"
+    echo "[OK] Installed $INSTALL_DIR/$bin_name (sha256: $ACTUAL)"
+    INSTALLED_MAIN="$INSTALL_DIR/$bin_name"
+  fi
+done
+
+[ -n "$INSTALLED_MAIN" ] || { echo "[ERROR] No edict binary found in archive" >&2; exit 1; }
+"$INSTALLED_MAIN" --version
+"$INSTALLED_MAIN" --help

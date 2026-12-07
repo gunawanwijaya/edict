@@ -1,0 +1,26 @@
+[package]
+name = "edict-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Local-first repository governance, MCP server/workbench, and read-only gate runner"
+
+[[bin]]
+name = "edict-mcp"
+path = "src/main.rs"
+
+[dependencies]
+edict = { path = "../edict", default-features = false, features = ["std"] }
+ignore = "0.4"
+regex = "1.11"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tiny_http = "0.12"
+
+[target.'cfg(any(unix, windows))'.dependencies]
+ctrlc = { version = "3.4", features = ["termination"] }
+
+[features]
+default = []
+profile = []

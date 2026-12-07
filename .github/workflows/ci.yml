@@ -25,7 +25,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1[cite: 30]
 
       - name: Cache Cargo, UI & target
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0[cite: 30]
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin/
@@ -34,10 +34,60 @@ jobs:
             ~/.cargo/git/db/
             .cache/
             target/
-          key: ${{ runner.os }}-cargo-ui-${{ hashFiles('**/Cargo.lock', 'web/**') }}
+          key: ${{ runner.os }}-cargo-ui-${{ hashFiles('**/Cargo.lock', 'crates/edict-mcp/web/**') }}
           restore-keys: |
             ${{ runner.os }}-cargo-ui-
             ${{ runner.os }}-cargo-
+
+      - name: Install wasm32 target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Pack UI assets into crates/edict-mcp/src/mcp
+        run: |
+          echo "::group::make ui"
+          make ui
+          echo "::endgroup::"
+
+      - name: Build workspace release binaries & check formatting
+        run: |
+          echo "::group::cargo fmt --check & cargo build --workspace --release"
+          cargo fmt --all --check
+          cargo build --workspace --release
+          echo "::endgroup::"
+
+      - name: Stage 1 & Stage 2 Self-test (edict + edict-mcp)
+        run: |
+          echo "::group::Stage 1 — bare zero-dep edict CSV bootstrap check"
+          deps=$(awk '/^\[dependencies\]/{f=1;next} /^\[/{f=0} f && /^[a-zA-Z0-9_-]+[[:space:]]*=/{c++} END{print c+0}' crates/edict/Cargo.toml)
+          printf "id,on,op,args\ncore.deps,1,equal,0\n" > target/bare-ci.csv
+          printf "core.deps,%s\n" "$deps" | ./target/release/edict target/bare-ci.csv
+          echo "::endgroup::"
+
+          echo "::group::Stage 2 — positive gate (laws, clippy, wasm32, unit, e2e)"
+          ./target/release/edict-mcp check --ci
+          echo "::endgroup::"
+
+          echo "::group::Stage 2 — negative fail-closed check"
+          if ./target/release/edict-mcp check --ci -f nonexistent.jsonl; then
+            echo "ERROR: expected non-zero exit on missing canon file" >&2
+            exit 1
+          fi
+          echo "PASS: negative case failed closed"
+          echo "::endgroup::"
+
+      - name: Generate SHA-256 checksums
+        run: |
+          (cd target/release && sha256sum edict edict-mcp > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Upload release binaries & checksums
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: edict-linux-x86_64
+          path: |
+            target/release/edict
+            target/release/edict-mcp
+            target/release/SHA256SUMS
+          retention-days: 14
 
       - name: Pack UI assets into .cache/ui
         run: |

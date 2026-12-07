@@ -2,7 +2,8 @@
 set -eu
 
 REPO_ROOT="$(pwd)"
-EDICT_BIN="${EDICT_BIN:-$REPO_ROOT/target/release/edict}"
+EDICT_BIN="${EDICT_BIN:-$REPO_ROOT/target/release/edict-mcp}"
+BARE_BIN="${BARE_BIN:-$REPO_ROOT/target/release/edict}"
 case "$EDICT_BIN" in
   /*) ;;
   *) EDICT_BIN="$REPO_ROOT/$EDICT_BIN" ;;
@@ -31,8 +32,8 @@ pass() { echo "[E2E PASS] $1"; }
 REL_DIR="$TMP_DIR/rel"
 BIN_OUT="$TMP_DIR/bin"
 mkdir -p "$REL_DIR"
-cp "$EDICT_BIN" "$REL_DIR/edict"
-(cd "$REL_DIR" && tar -czf edict-test.tar.gz edict)
+cp "$EDICT_BIN" "$REL_DIR/edict-mcp"
+(cd "$REL_DIR" && tar -czf edict-test.tar.gz edict-mcp)
 if command -v sha256sum >/dev/null 2>&1; then
   (cd "$REL_DIR" && sha256sum edict-test.tar.gz > SHA256SUMS)
 else
@@ -40,7 +41,7 @@ else
 fi
 INST_OUT="$(sh "$REPO_ROOT/install.sh" --from-archive "$REL_DIR/edict-test.tar.gz" --shasums "$REL_DIR/SHA256SUMS" --dir "$BIN_OUT")"
 echo "$INST_OUT" | grep -q "Usage:" || fail "install.sh did not print --help output"
-[ -x "$BIN_OUT/edict" ] || fail "install.sh did not install binary"
+[ -x "$BIN_OUT/edict-mcp" ] || fail "install.sh did not install binary"
 printf "0000000000000000000000000000000000000000000000000000000000000000  edict-test.tar.gz\n" > "$REL_DIR/BADSUMS"
 if sh "$REPO_ROOT/install.sh" --from-archive "$REL_DIR/edict-test.tar.gz" --shasums "$REL_DIR/BADSUMS" --dir "$BIN_OUT" >/dev/null 2>&1; then
   fail "install.sh accepted tampered SHA256SUMS"
@@ -97,7 +98,7 @@ STDIO_OUT="$(printf '%s\n%s\n%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
   '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ping-tool","arguments":{"msg":"ok"}}}' \
-  | "$EDICT_BIN" mcp "$PROJ" --stdio 2>/dev/null)"
+  | "$EDICT_BIN" serve "$PROJ" 2>/dev/null)"
 echo "$STDIO_OUT" | grep -q '"serverInfo"' || fail "stdio initialize failed"
 echo "$STDIO_OUT" | grep -q '"edict_seed_guide"' || fail "stdio built-in seed tool missing"
 echo "$STDIO_OUT" | grep -q 'pong:ok' || fail "stdio tools/call failed"
@@ -105,14 +106,14 @@ pass "5. edict mcp --stdio JSON-RPC round-trip"
 
 # 6. HTTP MCP server + embedded single-file UI + 4200+ port step-up + graceful SIGTERM
 HTTP_LOG="$TMP_DIR/http.ndjson"
-"$EDICT_BIN" mcp "$PROJ" >"$HTTP_LOG" 2>/dev/null &
+"$EDICT_BIN" serve --http "$PROJ" >"$HTTP_LOG" 2>/dev/null &
 HTTP_PID=$!
 sleep 0.3
 URL="$(sed -n 's/.*"url":"\([^"]*\)\/".*/\1/p' "$HTTP_LOG" | head -n 1)"
 [ -n "$URL" ] || fail "Failed to capture listening URL"
 
 HTTP_LOG2="$TMP_DIR/http2.ndjson"
-"$EDICT_BIN" mcp "$PROJ" >"$HTTP_LOG2" 2>/dev/null &
+"$EDICT_BIN" serve --http "$PROJ" >"$HTTP_LOG2" 2>/dev/null &
 HTTP_PID2=$!
 sleep 0.3
 URL2="$(sed -n 's/.*"url":"\([^"]*\)\/".*/\1/p' "$HTTP_LOG2" | head -n 1)"
@@ -159,7 +160,7 @@ EOF
 cat <<EOF > "$PROJ/front.jsonl"
 ["builtin:v0"]
 [1,"tool","front-local","Local front tool",{},["echo","from-front"]]
-[1,"upstream","back","Daisy-chained edict --stdio",["$EDICT_BIN","mcp","$PROJ","-f","back.jsonl","--stdio"],["stream-*"]]
+[1,"upstream","back","Daisy-chained edict-mcp serve",["$EDICT_BIN","serve","$PROJ","-f","back.jsonl"],["stream-*"]]
 EOF
 
 CHAIN_OUT="$(printf '%s\n%s\n%s\n%s\n' \
@@ -167,7 +168,7 @@ CHAIN_OUT="$(printf '%s\n%s\n%s\n%s\n' \
   '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"stream-echo","arguments":{"tag":"v030"}}}' \
   '{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"secret-tool","arguments":{}}}' \
   '{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"front-local","arguments":{}}}' \
-  | "$EDICT_BIN" mcp "$PROJ" -f front.jsonl --stdio 2>/dev/null)"
+  | "$EDICT_BIN" serve "$PROJ" -f front.jsonl 2>/dev/null)"
 
 echo "$CHAIN_OUT" | grep -q '"name":"stream-echo"' || fail "daisy-chain missing upstream tool"
 if echo "$CHAIN_OUT" | grep -q '"name":"secret-tool"'; then fail "leaked disallowed tool"; fi
@@ -175,4 +176,24 @@ echo "$CHAIN_OUT" | grep -q '"chunk-1:v030"' || fail "missing chunk-1 notificati
 printf '%s\n' "$CHAIN_OUT" | grep -q '"code":-32601.*"id":12' || fail "missing -32601 on disallowed tool"
 pass "8. single-file edict daisy-chain (-f front.jsonl -> -f back.jsonl)"
 
-echo "ALL 8 E2E SUITES PASSED"
+# 9. Bare zero-dep edict CSV filter (stdin pipe + positional file arg)
+if [ -x "$BARE_BIN" ]; then
+  cat <<'EOF' > "$TMP_DIR/rules.csv"
+id,on,op,args
+pos.currency,1,equal,IDR
+cafe.cap,1,within,0..500000
+EOF
+  cat <<'EOF' > "$TMP_DIR/facts.csv"
+pos.currency,IDR
+cafe.cap,250000
+EOF
+  BARE_OUT="$("$BARE_BIN" "$TMP_DIR/rules.csv" "$TMP_DIR/facts.csv")"
+  echo "$BARE_OUT" | grep -q '^0,,IDR$' || fail "bare edict equal failed: $BARE_OUT"
+  echo "$BARE_OUT" | grep -q '^0,,250000$' || fail "bare edict within failed: $BARE_OUT"
+  if printf 'cafe.cap,10000000\n' | "$BARE_BIN" "$TMP_DIR/rules.csv" >/dev/null 2>&1; then
+    fail "bare edict should exit non-zero when cap exceeded"
+  fi
+  pass "9. bare zero-dep edict CSV gate (pass + fail-closed exit code)"
+fi
+
+echo "ALL 9 E2E SUITES PASSED"

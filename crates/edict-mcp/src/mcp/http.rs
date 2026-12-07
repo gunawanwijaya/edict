@@ -21,7 +21,7 @@ use std::sync::{
 };
 use tiny_http::{Request, Response, Server, StatusCode};
 
-const EMBEDDED_UI_HTML: &[u8] = include_bytes!("../../.cache/ui/ui.min.html");
+const EMBEDDED_UI_HTML: &[u8] = include_bytes!("./ui.min.html");
 
 fn serve_ui_asset(req: Request, url: &str, ui_root: &Path) {
     let rel = if url == "/" {

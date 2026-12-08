@@ -11,6 +11,8 @@ fn rpc_tools_streaming_and_upstream_lifecycle() {
     fs::write(
         dir.join(".edict/data.jsonl"),
         "[\"./schema.json\"]\n\
+         [1,\"law\",\"sec/no-eval\",\"gate\",\"^src/.*\",\"^$\",\"eval\",\"Forbid eval\",\"Remove dynamic eval\"]\n\
+         [1,\"gate\",\"rust-check\",[\"echo\",\"ok\"],30]\n\
          [1,\"tool\",\"greet\",\"Echo\",{\"name\":\"string\"},[\"echo\",\"hi\",\"{{name}}\"]]\n\
          [1,\"tool\",\"heavy\",\"Stderr\",{},[\"sh\",\"-c\",\"printf '%04096d\\\\n' 0 >&2; echo ok-out\"]]\n\
          [1,\"tool\",\"bad_bin\",\"Missing\",{},[\"definitely_missing_tool_xyz\"]]\n\
@@ -70,11 +72,37 @@ fn rpc_tools_streaming_and_upstream_lifecycle() {
         -32601
     );
 
-    let g = handle_jsonrpc(&json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"greet","arguments":{"name":"ed"}}}), &dir, &store, &otel, &pool, &mut |n| notes.push(n.clone())).expect("greet");
+    let g = handle_jsonrpc(
+        &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"greet","arguments":{"name":"ed"}}}),
+        &dir,
+        &store,
+        &otel,
+        &pool,
+        &mut |n| notes.push(n.clone()),
+    )
+    .expect("greet");
     assert!(
         g["result"]["content"][0]["text"] == "hi ed"
             && notes[0]["method"] == "notifications/message"
     );
+
+    for q_args in [
+        json!({}),
+        json!({"query": "forbid eval", "top_k": 3, "depth": 1}),
+        json!({"root_id": "law:sec/no-eval", "depth": 1}),
+    ] {
+        let q = handle_jsonrpc(
+            &json!({"jsonrpc":"2.0","id":40,"method":"tools/call","params":{"name":"edict_query","arguments":q_args}}),
+            &dir,
+            &store,
+            &otel,
+            &pool,
+            &mut |_| {},
+        )
+        .expect("edict_query");
+        assert_eq!(q["result"]["isError"], false);
+    }
+
     assert_eq!(
         handle_jsonrpc(
             &json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"bad_bin"}}),
@@ -154,22 +182,27 @@ done
         .expect("err");
 
         fs::write(dir.join("eof.sh"), "#!/bin/sh\nexit 0\n").expect("eof");
-        fs::write(dir.join(".edict/data.jsonl"), "[\"./schema.json\"]\n[1,\"upstream\",\"m\",\"M\",[\"sh\",\"./mock_mcp.sh\"],[\"hk_c\",\"hk_f\",\"hk_d\"]]\n").expect("up");
+        fs::write(
+            dir.join(".edict/data.jsonl"),
+            "[\"./schema.json\"]\n[1,\"upstream\",\"m\",\"M\",[\"sh\",\"./mock_mcp.sh\"],[\"hk_c\",\"hk_f\",\"hk_d\"]]\n",
+        )
+        .expect("up");
         let mut up_s = EdictStore::load(&dir.join(".edict")).expect("up_s");
-        assert_eq!(
-            handle_jsonrpc(
-                &json!({"jsonrpc":"2.0","id":8,"method":"tools/list"}),
-                &dir,
-                &up_s,
-                &otel,
-                &pool,
-                &mut |_| {}
-            )
-            .expect("l")["result"]["tools"]
-                .as_array()
-                .expect("a")
-                .len(),
-            5
+        let list_resp = handle_jsonrpc(
+            &json!({"jsonrpc":"2.0","id":8,"method":"tools/list"}),
+            &dir,
+            &up_s,
+            &otel,
+            &pool,
+            &mut |_| {},
+        )
+        .expect("l");
+        let tools = list_resp["result"]["tools"].as_array().expect("a");
+        assert_eq!(tools.len(), 6);
+        assert!(
+            tools
+                .iter()
+                .any(|t| t.get("name").and_then(|v| v.as_str()) == Some("edict_query"))
         );
         assert_eq!(
             handle_jsonrpc(
@@ -243,7 +276,11 @@ done
         }
         pool.reconcile(&up_s);
 
-        fs::write(dir.join(".edict/data.jsonl"), "[\"./schema.json\"]\n[1,\"tool\",\"shadow\",\"L\",{\"n\":\"number\"},[\"echo\",\"n={{n}}\"]]\n[1,\"upstream\",\"e\",\"E\",[\"sh\",\"./err_mcp.sh\"],[\"*\"]]\n[1,\"upstream\",\"eof\",\"EOF\",[\"sh\",\"./eof.sh\"],[\"*\"]]\n[1,\"upstream\",\"miss\",\"M\",[\"missing_up_xyz\"],[\"m_*\"]]\n").expect("edges");
+        fs::write(
+            dir.join(".edict/data.jsonl"),
+            "[\"./schema.json\"]\n[1,\"tool\",\"shadow\",\"L\",{\"n\":\"number\"},[\"echo\",\"n={{n}}\"]]\n[1,\"upstream\",\"e\",\"E\",[\"sh\",\"./err_mcp.sh\"],[\"*\"]]\n[1,\"upstream\",\"eof\",\"EOF\",[\"sh\",\"./eof.sh\"],[\"*\"]]\n[1,\"upstream\",\"miss\",\"M\",[\"missing_up_xyz\"],[\"m_*\"]]\n",
+        )
+        .expect("edges");
         let es = EdictStore::load(&dir.join(".edict")).expect("es");
         assert_eq!(
             handle_jsonrpc(
@@ -258,9 +295,20 @@ done
                 .as_array()
                 .expect("a")
                 .len(),
-            4
+            5
         );
-        assert_eq!(handle_jsonrpc(&json!({"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"shadow","arguments":{"n":42}}}), &dir, &es, &otel, &pool, &mut |_| {}).expect("sh")["result"]["content"][0]["text"], "n=42");
+        assert_eq!(
+            handle_jsonrpc(
+                &json!({"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"shadow","arguments":{"n":42}}}),
+                &dir,
+                &es,
+                &otel,
+                &pool,
+                &mut |_| {}
+            )
+            .expect("sh")["result"]["content"][0]["text"],
+            "n=42"
+        );
         assert_eq!(
             handle_jsonrpc(
                 &json!({"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"up_err"}}),

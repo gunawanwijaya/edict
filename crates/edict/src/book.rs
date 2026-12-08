@@ -1,4 +1,3 @@
-// crates/edict/src/book.rs
 use crate::types::{EdictErr, EdictResult, Law};
 use crate::validate::Validator;
 use alloc::collections::BTreeMap;
@@ -8,18 +7,25 @@ use alloc::vec::Vec;
 pub const DEFAULT_MAX_LAWS: usize = 65_536;
 
 #[derive(Debug, Clone)]
-pub struct LawBook<A> {
-    active: BTreeMap<String, (String, A)>,
+pub(crate) struct BookEntry<A, X> {
+    pub op: String,
+    pub args: A,
+    pub ext: X,
+}
+
+#[derive(Debug, Clone)]
+pub struct LawBook<A, X = ()> {
+    pub(crate) active: BTreeMap<String, BookEntry<A, X>>,
     max_laws: usize,
 }
 
-impl<A> Default for LawBook<A> {
+impl<A, X> Default for LawBook<A, X> {
     fn default() -> Self {
         Self::with_limit(DEFAULT_MAX_LAWS)
     }
 }
 
-impl<A> LawBook<A> {
+impl<A, X> LawBook<A, X> {
     pub fn new() -> Self {
         Self::default()
     }
@@ -43,7 +49,16 @@ impl<A> LawBook<A> {
         self.active.is_empty()
     }
 
-    pub fn amend(&mut self, laws: impl IntoIterator<Item = Law<A>>) -> Result<usize, EdictErr<()>> {
+    pub fn get_node(&self, id: &str) -> Option<(&str, &A, &X)> {
+        self.active
+            .get(id)
+            .map(|e| (e.op.as_str(), &e.args, &e.ext))
+    }
+
+    pub fn amend(
+        &mut self,
+        laws: impl IntoIterator<Item = Law<A, X>>,
+    ) -> Result<usize, EdictErr<()>> {
         for law in laws {
             if law.on == 0 {
                 self.active.remove(&law.id);
@@ -54,7 +69,14 @@ impl<A> LawBook<A> {
                     resp: None,
                 });
             } else {
-                self.active.insert(law.id, (law.op, law.args));
+                self.active.insert(
+                    law.id,
+                    BookEntry {
+                        op: law.op,
+                        args: law.args,
+                        ext: law.ext,
+                    },
+                );
             }
         }
         Ok(self.active.len())
@@ -66,12 +88,12 @@ impl<A> LawBook<A> {
         law_id: &str,
         user_arg: &U,
     ) -> EdictResult<R> {
-        let (op, store_args) = self.active.get(law_id).ok_or(EdictErr {
+        let entry = self.active.get(law_id).ok_or(EdictErr {
             code: 404,
             err: "E_LAW_NOT_FOUND",
             resp: None,
         })?;
-        mux.validate(op, store_args, user_arg)
+        mux.validate(&entry.op, &entry.args, user_arg)
     }
 
     pub fn check_batch<'a, U: ?Sized + 'a, R, V: Validator<A, U, R>>(

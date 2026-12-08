@@ -4,21 +4,31 @@
 
 extern crate alloc;
 
-pub const WASM_ABI_VERSION: u32 = 1;
+pub const WASM_ABI_VERSION: u32 = 2;
 
 pub mod book;
+pub mod graph;
 pub mod traits;
 pub mod types;
 pub mod validate;
+pub mod vec;
 
 #[cfg(feature = "csv")]
 pub mod csv;
 
 #[cfg(feature = "wasm-abi")]
 #[allow(unsafe_code)]
+#[path = "unsafe/abi.rs"]
 pub mod abi;
 
+#[cfg(feature = "ffi")]
+#[allow(unsafe_code)]
+#[path = "unsafe/ffi.rs"]
+pub mod ffi;
+
 pub use book::{DEFAULT_MAX_LAWS, LawBook};
-pub use traits::{ByteParser, Protocol, Store};
-pub use types::{EdictErr, EdictResult, Law, WireReply};
+pub use graph::{EdgeFilter, HasGraphVec};
+pub use traits::{ByteParser, Protocol, QueryStore, Store};
+pub use types::{Edge, EdictErr, EdictResult, Law, NodeExt, WireReply};
 pub use validate::{BareOps, Validator, op_equal, op_within, validate};
+pub use vec::{IntVec, dot_int, parse_int_vec};

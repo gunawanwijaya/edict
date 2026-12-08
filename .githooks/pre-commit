@@ -4,14 +4,14 @@ set -eu
 STAGED="$(git diff --cached --name-only)"
 [ -n "$STAGED" ] || exit 0
 
-if printf '%s\n' "$STAGED" | grep -qE '^(web/|scripts/|Makefile)'; then
+if printf '%s\n' "$STAGED" | grep -qE '^(crates/edict-mcp/web/|scripts/|Makefile|Cargo\.toml)'; then
   echo "[pre-commit] Packing UI bundle into .cache/ui/..."
   make ui
 fi
 
-if printf '%s\n' "$STAGED" | grep -qE '^(\.edict\.jsonl|schemas/.*\.json)$'; then
+if printf '%s\n' "$STAGED" | grep -qE '^(\.edict\.jsonl|crates/edict-mcp/schemas/.*\.json)$'; then
   echo "[pre-commit] Validating .edict.jsonl and schemas/*.json..."
-  for f in $(printf '%s\n' "$STAGED" | grep -E '^(\.edict\.jsonl|schemas/.*\.json)$'); do
+  for f in $(printf '%s\n' "$STAGED" | grep -E '^(\.edict\.jsonl|crates/edict-mcp/schemas/.*\.json)$'); do
     [ -f "$f" ] || continue
     if command -v jq >/dev/null 2>&1; then
       while IFS= read -r line; do
@@ -22,17 +22,17 @@ if printf '%s\n' "$STAGED" | grep -qE '^(\.edict\.jsonl|schemas/.*\.json)$'; the
   done
 fi
 
-if printf '%s\n' "$STAGED" | grep -qE '^web/.*\.(m?js|css|html)$'; then
+if printf '%s\n' "$STAGED" | grep -qE '^crates/edict-mcp/web/.*\.(m?js|css|html)$'; then
   if command -v biome >/dev/null 2>&1; then
-    biome check --config-path web/biome.json web
+    biome check --config-path crates/edict-mcp/web/biome.json crates/edict-mcp/web
   elif [ -x ".cache/bin/biome" ]; then
-    .cache/bin/biome check --config-path web/biome.json web
+    .cache/bin/biome check --config-path crates/edict-mcp/web/biome.json crates/edict-mcp/web
   fi
 fi
 
-if printf '%s\n' "$STAGED" | grep -qE '^(src/|tests/|\.edict\.jsonl|schemas/|web/|Cargo\.toml)'; then
-  cargo fmt --check
-  if [ -x ./target/release/edict ]; then
-    OTEL_EXPORTER_OTLP_ENDPOINT="" ./target/release/edict --ci >/dev/null
+if printf '%s\n' "$STAGED" | grep -qE '^(crates/|\.edict\.jsonl|Cargo\.toml|Makefile)'; then
+  cargo fmt --all --check
+  if [ -x ./target/release-fast/edict-mcp ]; then
+    OTEL_EXPORTER_OTLP_ENDPOINT="" ./target/release-fast/edict-mcp check --ci >/dev/null
   fi
 fi

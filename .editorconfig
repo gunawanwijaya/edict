@@ -24,3 +24,7 @@ trim_trailing_whitespace = false
 
 [Makefile]
 indent_style = tab
+
+[*.min.{html,js,css}]
+insert_final_newline = unset
+trim_trailing_whitespace = false

@@ -1,10 +1,13 @@
 #![forbid(unsafe_code)]
 
+mod book_store;
 mod gate;
 mod mcp;
 mod model;
 mod otel;
+
 #[cfg(test)]
+#[path = "../tests/unit/mod.rs"]
 mod tests;
 
 use model::CanonLocation;

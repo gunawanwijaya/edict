@@ -22,11 +22,9 @@ export default function () {
   const r2 = http.get(`${BASE}/api/edict`);
   check(r2, { "edict 200": (r) => r.status === 200 });
 
-  const r3 = http.post(
-    `${BASE}/mcp`,
-    JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
-    { headers: { "Content-Type": "application/json" } }
-  );
+  const r3 = http.post(`${BASE}/mcp`, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }), {
+    headers: { "Content-Type": "application/json" },
+  });
   check(r3, { "mcp tools/list 200": (r) => r.status === 200 });
 
   sleep(0.1);

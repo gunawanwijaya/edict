@@ -1,31 +1,28 @@
-use crate::abi::{OP_AMEND, OP_CHECK_BATCH, OP_CLEAR, OP_TOP_K, OP_WALK_CHECK};
-use crate::csv::{CsvArg, CsvGraphParser, parse_fact_line};
-use crate::graph::EdgeFilter;
-use crate::traits::ByteParser;
-use crate::types::{EdictErr, EdictResult, NodeExt, WireReply};
+use crate::abi::{
+    HostValidateFn, OP_AMEND, OP_CHECK_BATCH, OP_CLEAR, OP_EXPORT_CSV, OP_FSA_START, OP_FSA_STEP,
+    OP_PEEK, OP_PRUNE_HISTORY, OP_TOP_K, OP_WALK_CHECK, pack_reply,
+};
+use crate::compile::HotEngine;
+use crate::csv::{CsvArg, format_csv, parse_fact_line, parse_rows_csv};
+use crate::export_wasm_abi;
+use crate::model::{DEFAULT_MAX_TOTAL_STEPS, HARD_MAX_LOOPS, LawBook};
+use crate::runner::{RunStatus, StepInput};
+use crate::store::{GraphStore, MemStore, NodeKind};
+use crate::types::{EdictErr, EdictResult, WireReply};
 use crate::validate::{Validator, validate};
 use crate::vec::parse_int_vec;
-use crate::{LawBook, export_wasm_abi};
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 
-pub type HostValidateFn =
-    extern "C" fn(*const u8, usize, *const u8, usize, *const u8, usize) -> i32;
-
-#[cfg(all(target_arch = "wasm32", feature = "wasm-host"))]
-#[link(wasm_import_module = "edict")]
-unsafe extern "C" {
-    fn host_validate(
-        op_p: *const u8,
-        op_l: usize,
-        arg_p: *const u8,
-        arg_l: usize,
-        usr_p: *const u8,
-        usr_l: usize,
-    ) -> i32;
+#[derive(Default)]
+struct Realm {
+    store: MemStore<CsvArg>,
+    book: LawBook<CsvArg>,
+    engine: Option<HotEngine<CsvArg>>,
 }
 
 thread_local! {
-    static BOOK: RefCell<LawBook<CsvArg, NodeExt<()>>> = RefCell::new(LawBook::new());
+    static REALM: RefCell<Realm> = RefCell::new(Realm::default());
     static HOST_CB: Cell<Option<HostValidateFn>> = const { Cell::new(None) };
 }
 
@@ -58,7 +55,7 @@ impl Validator<CsvArg, str, String> for FfiMux {
 }
 
 fn call_host(op: &str, arg: &str, usr: &str) -> i32 {
-    let (op_p, op_l, arg_p, arg_l, usr_p, usr_l) = (
+    let p = (
         op.as_ptr(),
         op.len(),
         arg.as_ptr(),
@@ -67,19 +64,12 @@ fn call_host(op: &str, arg: &str, usr: &str) -> i32 {
         usr.len(),
     );
     if let Some(cb) = HOST_CB.with(Cell::get) {
-        return cb(op_p, op_l, arg_p, arg_l, usr_p, usr_l);
+        return cb(p.0, p.1, p.2, p.3, p.4, p.5);
     }
     #[cfg(all(target_arch = "wasm32", feature = "wasm-host"))]
-    return unsafe { host_validate(op_p, op_l, arg_p, arg_l, usr_p, usr_l) };
+    return unsafe { crate::abi::host_validate(p.0, p.1, p.2, p.3, p.4, p.5) };
     #[cfg(not(all(target_arch = "wasm32", feature = "wasm-host")))]
     404
-}
-
-fn pack_i32(code: i32, body: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(4 + body.len());
-    out.extend_from_slice(&code.to_le_bytes());
-    out.extend_from_slice(body);
-    out
 }
 
 fn fmt_wire(prefix: &str, w: &WireReply<String>) -> String {
@@ -91,97 +81,206 @@ fn fmt_wire(prefix: &str, w: &WireReply<String>) -> String {
     )
 }
 
-pub fn ffi_dispatch(op: u32, input: &[u8]) -> Vec<u8> {
-    match op {
-        OP_AMEND => match CsvGraphParser.parse_bytes(input) {
-            Ok(laws) => BOOK.with(|b| match b.borrow_mut().amend(laws) {
-                Ok(n) => pack_i32(0, &(n as u32).to_le_bytes()),
-                Err(e) => pack_i32(e.code, e.err.as_bytes()),
-            }),
-            Err(e) => pack_i32(12, e.as_bytes()),
-        },
-        OP_CHECK_BATCH => {
-            let Ok(text) = core::str::from_utf8(input) else {
-                return pack_i32(12, b"E_UTF8");
-            };
-            let (mut out, mut failed) = (String::new(), false);
-            BOOK.with(|b| {
-                let book = b.borrow();
-                for line in text.lines().map(|l| l.trim_end_matches('\r').trim()) {
-                    if line.is_empty() || line.starts_with('#') {
-                        continue;
+fn handle_amend(input: &[u8]) -> Vec<u8> {
+    let rows = match parse_rows_csv(input) {
+        Ok(r) => r,
+        Err(e) => return pack_reply(12, e.code.as_bytes()),
+    };
+    let count = rows.len() as u32;
+    REALM.with(|r| {
+        let mut realm = r.borrow_mut();
+        let mut cand = realm.store.clone();
+        if cand.amend_batch(rows.clone()).is_err() {
+            return pack_reply(12, b"E_STORE_AMEND");
+        }
+        let Ok(book) = cand.compile_book() else {
+            return pack_reply(12, b"E_COMPILE_BOOK");
+        };
+        if cand.nodes().iter().any(|n| n.kind == NodeKind::State) {
+            match realm.engine.as_mut() {
+                Some(eng) => {
+                    if eng.amend_batch(rows).is_err() {
+                        return pack_reply(12, b"E_COMPILE_FSA");
                     }
-                    let Some((id, arg)) = parse_fact_line(line) else {
-                        failed = true;
-                        out.push_str("12,E_FACT_SYNTAX,\n");
-                        continue;
-                    };
-                    let w = WireReply::from(book.check(&FfiMux, id, arg));
-                    failed |= w.0 != 0;
-                    out.push_str(&fmt_wire("", &w));
+                    realm.store = eng.store().clone();
                 }
-            });
-            pack_i32(i32::from(failed), out.as_bytes())
+                None => match HotEngine::new(cand.clone(), HARD_MAX_LOOPS) {
+                    Ok(eng) => {
+                        realm.store = cand;
+                        realm.engine = Some(eng);
+                    }
+                    Err(_) => return pack_reply(12, b"E_COMPILE_FSA"),
+                },
+            }
+        } else {
+            realm.store = cand;
         }
-        OP_CLEAR => {
-            BOOK.with(|b| b.borrow_mut().clear());
-            pack_i32(0, &[])
+        realm.book = book;
+        pack_reply(0, &count.to_le_bytes())
+    })
+}
+
+fn handle_check_batch(text: &str) -> Vec<u8> {
+    let (mut out, mut failed) = (String::new(), false);
+    REALM.with(|r| {
+        let realm = r.borrow();
+        for line in text.lines().map(|l| l.trim_end_matches('\r').trim()) {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((id, arg)) = parse_fact_line(line) else {
+                failed = true;
+                out.push_str(",12,E_FACT_SYNTAX,\n");
+                continue;
+            };
+            let w = WireReply::from(realm.book.check(&FfiMux, id, &arg));
+            failed |= w.0 != 0;
+            out.push_str(&fmt_wire(&format!("{id},"), &w));
         }
-        OP_WALK_CHECK => {
-            let Ok(text) = core::str::from_utf8(input) else {
-                return pack_i32(12, b"E_UTF8");
-            };
-            let mut p = text.trim().splitn(4, ',');
-            let (Some(root), Some(rel), Some(d_s), Some(arg)) =
-                (p.next(), p.next(), p.next(), p.next())
-            else {
-                return pack_i32(12, b"E_WALK_ARGS");
-            };
-            let Ok(depth) = d_s.trim().parse::<u8>() else {
-                return pack_i32(12, b"E_WALK_DEPTH");
-            };
-            let rel_opt = (!rel.trim().is_empty()).then_some(rel.trim());
-            let rows = BOOK.with(|b| {
-                b.borrow()
-                    .walk_check(&FfiMux, root.trim(), rel_opt, depth, arg)
-            });
-            let (mut out, mut failed) = (String::new(), false);
-            for (id, res) in rows {
-                let w = WireReply::from(res);
+    });
+    pack_reply(i32::from(failed), out.as_bytes())
+}
+
+fn handle_walk_or_topk(op: u32, text: &str) -> Vec<u8> {
+    let mut p = text.trim().splitn(4, ',');
+    let (Some(a), Some(b), Some(c), Some(d)) = (p.next(), p.next(), p.next(), p.next()) else {
+        return pack_reply(12, b"E_ARGS");
+    };
+    if op == OP_WALK_CHECK {
+        let Ok(depth) = c.trim().parse::<u8>() else {
+            return pack_reply(12, b"E_WALK_DEPTH");
+        };
+        let rel = (!b.trim().is_empty()).then_some(b.trim());
+        let (mut out, mut failed) = (String::new(), false);
+        REALM.with(|r| {
+            let realm = r.borrow();
+            for id in realm.store.walk_ids(a.trim(), rel, depth) {
+                let w = WireReply::from(realm.book.check(&FfiMux, &id, d));
                 failed |= w.0 != 0;
                 out.push_str(&fmt_wire(&format!("{id},"), &w));
             }
-            pack_i32(i32::from(failed), out.as_bytes())
-        }
-        OP_TOP_K => {
-            let Ok(text) = core::str::from_utf8(input) else {
-                return pack_i32(12, b"E_UTF8");
+        });
+        pack_reply(i32::from(failed), out.as_bytes())
+    } else {
+        let (Ok(k), Ok(qv)) = (a.trim().parse::<usize>(), parse_int_vec(d)) else {
+            return pack_reply(12, b"E_TOPK_PARSE");
+        };
+        let flt = (!b.trim().is_empty() || !c.trim().is_empty())
+            .then(|| (b.trim(), (!c.trim().is_empty()).then_some(c.trim())));
+        REALM.with(|r| match r.borrow().store.top_k(&qv, flt, k) {
+            Ok(hits) => {
+                let body: String = hits
+                    .into_iter()
+                    .map(|(id, s)| format!("{id},{s}\n"))
+                    .collect();
+                pack_reply(0, body.as_bytes())
+            }
+            Err(e) => pack_reply(12, e.as_bytes()),
+        })
+    }
+}
+
+fn handle_fsa_step_or_peek(op: u32, text: &str) -> Vec<u8> {
+    if op == OP_PEEK {
+        let (csv_part, facts_opt) = text
+            .split_once("\n---\n")
+            .map_or((text, None), |(c, f)| (c, Some(f)));
+        let Ok(overlay) = parse_rows_csv(csv_part.as_bytes()) else {
+            return pack_reply(12, b"E_PEEK_CSV");
+        };
+        let pairs: Vec<(&str, Cow<'_, str>)> = facts_opt
+            .into_iter()
+            .flat_map(str::lines)
+            .filter_map(parse_fact_line)
+            .collect();
+        let dry = (!pairs.is_empty()).then_some(StepInput {
+            facts: pairs.as_slice(),
+            mutated: false,
+        });
+        return REALM.with(|r| {
+            let realm = r.borrow();
+            let Some(eng) = realm.engine.as_ref() else {
+                return pack_reply(409, b"E_NO_FSA");
             };
-            let mut p = text.trim().splitn(4, ',');
-            let (Some(k_s), Some(rel), Some(tgt), Some(v_s)) =
-                (p.next(), p.next(), p.next(), p.next())
-            else {
-                return pack_i32(12, b"E_TOPK_ARGS");
-            };
-            let (Ok(k), Ok(qvec)) = (k_s.trim().parse::<usize>(), parse_int_vec(v_s)) else {
-                return pack_i32(12, b"E_TOPK_PARSE");
-            };
-            let filter = (!rel.trim().is_empty() || !tgt.trim().is_empty()).then(|| EdgeFilter {
-                rel: rel.trim(),
-                target: (!tgt.trim().is_empty()).then_some(tgt.trim()),
-            });
-            match BOOK.with(|b| b.borrow().top_k(&qvec, filter, k)) {
-                Ok(hits) => {
-                    let body: String = hits
-                        .into_iter()
-                        .map(|(id, s)| format!("{id},{s}\n"))
-                        .collect();
-                    pack_i32(0, body.as_bytes())
+            match eng.peek(overlay, &FfiMux, dry) {
+                Ok(rep) => {
+                    let msg = format!(
+                        "rev={},start={},next={},accepted={}",
+                        rep.rev,
+                        rep.start_state.unwrap_or_default(),
+                        rep.dry_run_next.unwrap_or_default(),
+                        u8::from(rep.dry_run_accepted),
+                    );
+                    pack_reply(0, msg.as_bytes())
                 }
-                Err(e) => pack_i32(12, e.as_bytes()),
+                Err(_) => pack_reply(12, b"E_PEEK_COMPILE"),
+            }
+        });
+    }
+    let mut lines = text.lines();
+    let mutated = lines.next().is_some_and(|h| h.trim() == "mutated=1");
+    let pairs: Vec<(&str, Cow<'_, str>)> = lines.filter_map(parse_fact_line).collect();
+    REALM.with(|r| {
+        let mut realm = r.borrow_mut();
+        let Some(eng) = realm.engine.as_mut() else {
+            return pack_reply(409, b"E_NO_FSA");
+        };
+        match eng.advance(
+            &FfiMux,
+            StepInput {
+                facts: pairs.as_slice(),
+                mutated,
+            },
+        ) {
+            RunStatus::Continue(req) => pack_reply(
+                0,
+                format!("CONTINUE,{},{}", req.state_name, req.attempt).as_bytes(),
+            ),
+            RunStatus::Accepted { .. } => pack_reply(0, b"ACCEPTED"),
+            RunStatus::Rejected { err, .. } => pack_reply(err.code, err.err.as_bytes()),
+            RunStatus::Exhausted { .. } => pack_reply(429, b"E_EXHAUSTED"),
+        }
+    })
+}
+
+pub fn ffi_dispatch(op: u32, input: &[u8]) -> Vec<u8> {
+    match op {
+        OP_AMEND => handle_amend(input),
+        OP_CLEAR => {
+            REALM.with(|r| *r.borrow_mut() = Realm::default());
+            pack_reply(0, &[])
+        }
+        OP_EXPORT_CSV => REALM.with(|r| pack_reply(0, format_csv(&r.borrow().store).as_bytes())),
+        OP_PRUNE_HISTORY => REALM.with(|r| {
+            let mut realm = r.borrow_mut();
+            let n = realm.store.prune_history() as u32;
+            if let Some(eng) = realm.engine.as_mut() {
+                eng.prune_history();
+            }
+            pack_reply(0, &n.to_le_bytes())
+        }),
+        OP_FSA_START => REALM.with(|r| {
+            let mut realm = r.borrow_mut();
+            let Some(eng) = realm.engine.as_mut() else {
+                return pack_reply(409, b"E_NO_FSA");
+            };
+            let req = eng.start_run(DEFAULT_MAX_TOTAL_STEPS);
+            pack_reply(
+                0,
+                format!("{},{}", req.state_name, req.action.unwrap_or("")).as_bytes(),
+            )
+        }),
+        OP_CHECK_BATCH | OP_WALK_CHECK | OP_TOP_K | OP_FSA_STEP | OP_PEEK => {
+            let Ok(text) = core::str::from_utf8(input) else {
+                return pack_reply(12, b"E_UTF8");
+            };
+            match op {
+                OP_CHECK_BATCH => handle_check_batch(text),
+                OP_WALK_CHECK | OP_TOP_K => handle_walk_or_topk(op, text),
+                _ => handle_fsa_step_or_peek(op, text),
             }
         }
-        _ => pack_i32(404, b"E_UNKNOWN_REALM_OP"),
+        _ => pack_reply(404, b"E_UNKNOWN_REALM_OP"),
     }
 }
 

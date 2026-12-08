@@ -1,12 +1,10 @@
-// crates/edict/src/bin/edict.rs
 #![forbid(unsafe_code)]
 use std::env;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::process::ExitCode;
 
-use edict::ByteParser;
-use edict::csv::{CsvArg, CsvParser, parse_fact_line};
+use edict::csv::{CsvArg, parse_csv, parse_fact_line};
 use edict::{EdictResult, LawBook, Validator, WireReply, validate};
 
 struct BareMux;
@@ -18,6 +16,46 @@ impl Validator<CsvArg, str, String> for BareMux {
 
 fn has_utf16_bom(b: &[u8]) -> bool {
     b.starts_with(&[0xFF, 0xFE]) || b.starts_with(&[0xFE, 0xFF])
+}
+
+fn run_stream(book: &LawBook<CsvArg>, reader: Box<dyn BufRead>) -> ExitCode {
+    let mux = BareMux;
+    let mut out = BufWriter::new(io::stdout().lock());
+    let mut failed = false;
+
+    for (idx, line_res) in reader.lines().enumerate() {
+        let Ok(mut line) = line_res else {
+            return ExitCode::from(2);
+        };
+        if idx == 0
+            && let Some(stripped) = line.strip_prefix('\u{feff}')
+        {
+            line = stripped.to_owned();
+        }
+        let trimmed = line.trim_end_matches('\r');
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((id, user_arg)) = parse_fact_line(trimmed) else {
+            let _ = writeln!(out, ",12,E_FACT_SYNTAX,");
+            let _ = out.flush();
+            failed = true;
+            continue;
+        };
+        let wire = WireReply::from(book.check(&mux, id, &user_arg));
+        if wire.0 != 0 {
+            failed = true;
+        }
+        let _ = writeln!(
+            out,
+            "{id},{},{},{}",
+            wire.0,
+            wire.1.unwrap_or(""),
+            wire.2.as_deref().unwrap_or("")
+        );
+        let _ = out.flush();
+    }
+    ExitCode::from(u8::from(failed))
 }
 
 fn main() -> ExitCode {
@@ -39,19 +77,20 @@ fn main() -> ExitCode {
         }
     };
 
-    let laws = match CsvParser.parse_bytes(&raw_rules) {
-        Ok(l) => l,
+    let store = match parse_csv(&raw_rules) {
+        Ok(s) => s,
         Err(e) => {
             eprintln!("edict: {e}");
             return ExitCode::from(2);
         }
     };
-
-    let mut book = LawBook::new();
-    if let Err(e) = book.amend(laws) {
-        eprintln!("edict: {}", e.err);
-        return ExitCode::from(2);
-    }
+    let book = match store.compile_book() {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("edict: {e:?}");
+            return ExitCode::from(2);
+        }
+    };
 
     let reader: Box<dyn BufRead> = match args.next() {
         Some(facts_path) => match File::open(facts_path) {
@@ -64,43 +103,5 @@ fn main() -> ExitCode {
         None => Box::new(BufReader::new(io::stdin().lock())),
     };
 
-    let mux = BareMux;
-    let mut out = BufWriter::new(io::stdout().lock());
-    let mut failed = false;
-
-    for (idx, line_res) in reader.lines().enumerate() {
-        let Ok(mut line) = line_res else {
-            return ExitCode::from(2);
-        };
-        if idx == 0
-            && let Some(stripped) = line.strip_prefix('\u{feff}')
-        {
-            line = stripped.to_owned();
-        }
-        let trimmed = line.trim_end_matches('\r');
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let Some((id, user_arg)) = parse_fact_line(trimmed) else {
-            let _ = writeln!(out, "12,E_FACT_SYNTAX,");
-            let _ = out.flush();
-            failed = true;
-            continue;
-        };
-
-        let wire = WireReply::from(book.check(&mux, id, user_arg));
-        if wire.0 != 0 {
-            failed = true;
-        }
-        let _ = writeln!(
-            out,
-            "{},{},{}",
-            wire.0,
-            wire.1.unwrap_or(""),
-            wire.2.as_deref().unwrap_or("")
-        );
-        let _ = out.flush();
-    }
-
-    ExitCode::from(u8::from(failed))
+    run_stream(&book, reader)
 }

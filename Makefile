@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help tools ui build build-release build-ffi check-rust coverage format hooks test-unit test-e2e check-conformance gate mcp mcp-stdio lgtm load clean
+.PHONY: help tools ui build build-release build-ffi format quality hooks test-unit test-e2e check-conformance gate mcp mcp-stdio lgtm load clean
 
 CACHE_DIR   := $(abspath .cache)
 CACHE_BIN   := $(CACHE_DIR)/bin
@@ -107,21 +107,23 @@ build-release: ui ## Production slim binary build for CI/release (LTO + single c
 	@cargo build --workspace --release
 
 build-ffi: ## Build native shared lib + wasm32 artifact (typically run in ci.yml)
-	cargo rustc -p edict --lib --release --features ffi --crate-type cdylib
+	cargo rustc -p edict --lib --release --features wasm-abi --crate-type cdylib
 	cargo rustc -p edict --lib --release --no-default-features --features wasm-host --target wasm32-unknown-unknown --crate-type cdylib
-
-check-rust: ui
-	cargo clippy --workspace --all-targets --all-features -- -D warnings
-	cargo test --workspace --all-features
-	cargo check -p edict --no-default-features --features csv
-	cargo rustc -p edict --lib --no-default-features --features wasm-host --target wasm32-unknown-unknown --crate-type cdylib -- --emit=metadata
-
-coverage: ui
-	cargo llvm-cov --workspace --all-features --fail-under-lines 90
 
 format: $(CACHE_BIN)/biome ## Format Rust workspace and crates/edict-mcp/web/*
 	@cargo fmt --all
 	@cd $(MCP_DIR)/web && "$(CACHE_BIN)/biome" check --write .
+
+ifeq (quality,$(firstword $(MAKECMDGOALS)))
+  QUALITY_ARGS := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
+  $(eval $(QUALITY_ARGS):;@:)
+endif
+
+quality: ## All-in-one read-only quality gate (make quality [edict|edict-mcp])
+	@if [ -z "$(QUALITY_ARGS)" ] || echo " $(QUALITY_ARGS) " | grep -q " edict-mcp "; then \
+	  $(MAKE) --no-print-directory ui $(CACHE_BIN)/biome; \
+	fi
+	@./examples/quality/check.sh $(QUALITY_ARGS)
 
 hooks: ## Activate versioned .githooks/ (pre-commit + pre-push)
 	@chmod +x .githooks/pre-commit .githooks/pre-push
@@ -132,7 +134,7 @@ test-unit: ui ## Run Rust workspace unit tests only
 	@cargo test --workspace
 
 test-e2e: ui
-	cargo test -p edict --test cli_e2e
+	cargo test -p edict --test main
 	cargo test -p edict-mcp --test e2e
 
 check-conformance: build $(CACHE_BIN)/mcp-conformance ## Run all 32 MCP conformance scenarios

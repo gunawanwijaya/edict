@@ -1,3 +1,5 @@
+use alloc::format;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
@@ -35,6 +37,10 @@ impl IntVec {
         } else {
             Self::SparseI16(merged)
         }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Self::Empty)
     }
 }
 
@@ -88,4 +94,39 @@ pub fn parse_int_vec(raw: &str) -> Result<IntVec, &'static str> {
         }
         Ok(IntVec::DenseI8(dense))
     }
+}
+
+pub fn format_int_vec(v: &IntVec) -> String {
+    match v {
+        IntVec::Empty => String::new(),
+        IntVec::DenseI8(xs) => xs
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("|"),
+        IntVec::SparseI16(ps) => ps
+            .iter()
+            .map(|(d, w)| format!("{d}:{w}"))
+            .collect::<Vec<_>>()
+            .join("|"),
+    }
+}
+
+pub fn rank_vecs<'a>(
+    query: &IntVec,
+    candidates: impl IntoIterator<Item = (&'a str, &'a IntVec)>,
+    k: usize,
+) -> Result<Vec<(String, i64)>, &'static str> {
+    if k == 0 || query.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut hits = Vec::new();
+    for (id, v) in candidates {
+        if !v.is_empty() {
+            hits.push((String::from(id), dot_int(query, v)?));
+        }
+    }
+    hits.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    hits.truncate(k);
+    Ok(hits)
 }

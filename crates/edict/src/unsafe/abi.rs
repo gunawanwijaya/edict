@@ -7,6 +7,11 @@ pub const OP_CHECK_BATCH: u32 = 2;
 pub const OP_CLEAR: u32 = 3;
 pub const OP_WALK_CHECK: u32 = 4;
 pub const OP_TOP_K: u32 = 5;
+pub const OP_EXPORT_CSV: u32 = 6;
+pub const OP_PRUNE_HISTORY: u32 = 7;
+pub const OP_FSA_START: u32 = 8;
+pub const OP_FSA_STEP: u32 = 9;
+pub const OP_PEEK: u32 = 10;
 pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
 #[inline]
@@ -108,6 +113,29 @@ where
         }
     }
     out_ptr
+}
+
+pub type HostValidateFn =
+    extern "C" fn(*const u8, usize, *const u8, usize, *const u8, usize) -> i32;
+
+#[cfg(all(target_arch = "wasm32", feature = "wasm-host"))]
+#[link(wasm_import_module = "edict")]
+unsafe extern "C" {
+    pub fn host_validate(
+        op_p: *const u8,
+        op_l: usize,
+        arg_p: *const u8,
+        arg_l: usize,
+        usr_p: *const u8,
+        usr_l: usize,
+    ) -> i32;
+}
+
+pub fn pack_reply(code: i32, body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(4 + body.len());
+    out.extend_from_slice(&code.to_le_bytes());
+    out.extend_from_slice(body);
+    out
 }
 
 #[macro_export]

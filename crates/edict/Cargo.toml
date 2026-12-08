@@ -8,17 +8,22 @@ description = "Zero-dependency law, graph & integer-vector validation engine (na
 
 [[bin]]
 name = "edict"
-path = "src/bin/edict.rs"
+path = "src/main.rs"
 required-features = ["cli"]
 
 [features]
-default   = ["std", "csv", "cli"]
-std       = []
-csv       = []
-cli       = ["std", "csv"]
-async     = []
-wasm-abi  = ["std"]
-ffi       = ["wasm-abi", "csv"]
-wasm-host = ["ffi"]
+default = ["std", "csv", "cli"]
+std = []
+csv = []
+cli = ["std", "csv"]
+wasm-abi = ["std", "csv"]
+wasm-host = ["wasm-abi"]
+
+[lib]
+name = "edict"
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+
+[lints]
+workspace = true

@@ -170,7 +170,7 @@ fn e2e_install_sh_sha256_and_tamper_rejection() {
     .expect("badsums");
     let tampered = Command::new("sh")
         .arg(&install_sh)
-        .arg("--from-archive")
+        .args(["--from-archive"])
         .arg(&archive)
         .arg("--shasums")
         .arg(&badsums)
@@ -332,11 +332,9 @@ fn e2e_cli_gates_git_immutability_stdio_http_and_daisy_chain() {
     #[cfg(not(unix))]
     drop(srv2);
 
-    let (ui_code, ui_headers, ui_html) = http_req(&url1, "GET", "/", &[], "");
+    let (ui_code, ui_headers, _) = http_req(&url1, "GET", "/", &[], "");
     assert_eq!(ui_code, 200);
-    assert!(ui_html.contains("<style>") && ui_html.contains("<script>"));
     assert!(ui_headers.contains("cross-origin-opener-policy: same-origin"));
-    assert!(ui_headers.contains("sha256-"));
 
     let (ed_code, _, ed_json) = http_req(&url1, "GET", "/api/edict", &[], "");
     assert_eq!(ed_code, 200);

@@ -1,4 +1,4 @@
-use crate::model::{EdictStore, UpstreamRow};
+use crate::canon::{EdictStore, UpstreamRow};
 use crate::otel::{OtelClient, timestamp_ns};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

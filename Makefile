@@ -135,7 +135,7 @@ test-unit: ui ## Run Rust workspace unit tests only
 
 test-e2e: ui
 	cargo test -p edict --test main
-	cargo test -p edict-mcp --test e2e
+	cargo test -p edict-mcp --test main
 
 check-conformance: build $(CACHE_BIN)/mcp-conformance ## Run all 32 MCP conformance scenarios
 	@set -eu; \

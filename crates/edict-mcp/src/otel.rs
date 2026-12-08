@@ -96,17 +96,6 @@ impl OtelClient {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn for_test(endpoint: Option<String>, pyroscope: Option<String>) -> Self {
-        let seed = now_nanos() ^ u128::from(std::process::id());
-        Self {
-            endpoint,
-            pyroscope,
-            trace_id: pseudo_hex(seed, 32),
-            root_span_id: pseudo_hex(seed ^ 0xa5a5_5a5a_u128, 16),
-        }
-    }
-
     pub fn emit_span(&self, name: &str, start_ns: u128, end_ns: u128, ok: bool, attrs: Value) {
         if let Some(base) = &self.endpoint {
             let is_tool = name.starts_with("edict.tool.");

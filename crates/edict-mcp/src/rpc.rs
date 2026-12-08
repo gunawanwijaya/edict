@@ -1,14 +1,19 @@
-use super::canon::{detect_preset_seeds, stage_disabled_rows};
-use super::fixtures::{self, ClientCaller};
-use super::upstream::UpstreamPool;
-use crate::model::{BUILTIN_SCHEMA_V0, CanonLocation, EdictStore, ToolRow};
+use crate::canon::{
+    BUILTIN_SCHEMA_V0, CanonLocation, EdictStore, ToolRow, detect_preset_seeds, stage_disabled_rows,
+};
+use crate::engine::{edict_query_tool_schema, execute_edict_query};
 use crate::otel::{OtelClient, timestamp_ns};
+use crate::upstream::UpstreamPool;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::thread;
+use std::time::Duration;
+
+pub(crate) type ClientCaller<'a> = &'a mut dyn FnMut(&str, Value) -> Result<Value, String>;
 
 pub(crate) const SUPPORTED_MCP_VERSIONS: &[&str] = &[
     "2026-07-28",
@@ -29,7 +34,273 @@ const VALID_LOG_LEVELS: &[&str] = &[
     "emergency",
 ];
 
-pub(super) fn negotiate_version(requested: Option<&str>) -> &'static str {
+const PNG_1X1_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
+const WAV_MIN_B64: &str = "UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=";
+
+pub(crate) fn fixtures_enabled(project: &Path) -> bool {
+    std::env::var("EDICT_CONFORMANCE_FIXTURES").is_ok_and(|v| v == "1")
+        || project.join(".edict/.fixtures").exists()
+}
+
+fn fixture_resources() -> Vec<Value> {
+    vec![
+        json!({ "uri": "test://static-text", "name": "static-text", "description": "Static text fixture", "mimeType": "text/plain" }),
+        json!({ "uri": "test://static-binary", "name": "static-binary", "description": "Static binary fixture", "mimeType": "image/png" }),
+        json!({ "uri": "test://watched-resource", "name": "watched-resource", "description": "Subscribable fixture", "mimeType": "text/plain" }),
+    ]
+}
+
+fn fixture_resource_templates() -> Vec<Value> {
+    vec![json!({
+        "uriTemplate": "test://template/{id}/data",
+        "name": "template-data",
+        "description": "Parameterized fixture template",
+        "mimeType": "application/json"
+    })]
+}
+
+fn fixture_read_resource(uri: &str) -> Option<Value> {
+    match uri {
+        "test://static-text" | "test://watched-resource" => Some(json!({
+            "contents": [{ "uri": uri, "mimeType": "text/plain", "text": "This is the content of the static text resource." }]
+        })),
+        "test://static-binary" => Some(json!({
+            "contents": [{ "uri": uri, "mimeType": "image/png", "blob": PNG_1X1_B64 }]
+        })),
+        _ => {
+            let id = uri
+                .strip_prefix("test://template/")?
+                .strip_suffix("/data")?;
+            let body =
+                json!({ "id": id, "templateTest": true, "data": format!("Data for ID: {id}") });
+            Some(
+                json!({ "contents": [{ "uri": uri, "mimeType": "application/json", "text": body.to_string() }] }),
+            )
+        }
+    }
+}
+
+fn fixture_prompts() -> Vec<Value> {
+    vec![
+        json!({ "name": "test_simple_prompt", "description": "Simple prompt fixture" }),
+        json!({
+            "name": "test_prompt_with_arguments",
+            "description": "Parameterized prompt fixture",
+            "arguments": [
+                { "name": "arg1", "description": "First argument", "required": true },
+                { "name": "arg2", "description": "Second argument", "required": true }
+            ]
+        }),
+        json!({
+            "name": "test_prompt_with_embedded_resource",
+            "description": "Embedded resource prompt fixture",
+            "arguments": [{ "name": "resourceUri", "description": "Resource URI", "required": true }]
+        }),
+        json!({ "name": "test_prompt_with_image", "description": "Image prompt fixture" }),
+    ]
+}
+
+fn fixture_get_prompt(name: &str, args: &Value) -> Option<Value> {
+    match name {
+        "test_simple_prompt" => Some(json!({
+            "messages": [{ "role": "user", "content": { "type": "text", "text": "This is a simple prompt for testing." } }]
+        })),
+        "test_prompt_with_arguments" => {
+            let a1 = args.get("arg1").and_then(Value::as_str).unwrap_or("");
+            let a2 = args.get("arg2").and_then(Value::as_str).unwrap_or("");
+            Some(json!({
+                "messages": [{ "role": "user", "content": { "type": "text", "text": format!("Prompt with arguments: arg1='{a1}', arg2='{a2}'") } }]
+            }))
+        }
+        "test_prompt_with_embedded_resource" => {
+            let uri = args
+                .get("resourceUri")
+                .and_then(Value::as_str)
+                .unwrap_or("test://example-resource");
+            Some(json!({
+                "messages": [
+                    { "role": "user", "content": { "type": "resource", "resource": { "uri": uri, "mimeType": "text/plain", "text": "Embedded resource content for testing." } } },
+                    { "role": "user", "content": { "type": "text", "text": "Please process the embedded resource above." } }
+                ]
+            }))
+        }
+        "test_prompt_with_image" => Some(json!({
+            "messages": [
+                { "role": "user", "content": { "type": "image", "data": PNG_1X1_B64, "mimeType": "image/png" } },
+                { "role": "user", "content": { "type": "text", "text": "Please analyze the image above." } }
+            ]
+        })),
+        _ => None,
+    }
+}
+
+fn fixture_tools() -> Vec<Value> {
+    let empty = json!({ "type": "object", "properties": {} });
+    vec![
+        json!({ "name": "test_simple_text", "description": "Simple text fixture", "inputSchema": empty }),
+        json!({ "name": "test_image_content", "description": "Image content fixture", "inputSchema": empty }),
+        json!({ "name": "test_audio_content", "description": "Audio content fixture", "inputSchema": empty }),
+        json!({ "name": "test_embedded_resource", "description": "Embedded resource fixture", "inputSchema": empty }),
+        json!({ "name": "test_multiple_content_types", "description": "Mixed content fixture", "inputSchema": empty }),
+        json!({ "name": "test_tool_with_logging", "description": "Logging stream fixture", "inputSchema": empty }),
+        json!({ "name": "test_error_handling", "description": "Error reporting fixture", "inputSchema": empty }),
+        json!({ "name": "test_tool_with_progress", "description": "Progress stream fixture", "inputSchema": empty }),
+        json!({ "name": "test_reconnection", "description": "SSE disconnect/resume fixture", "inputSchema": empty }),
+        json!({ "name": "test_sampling", "description": "Client LLM sampling fixture", "inputSchema": { "type": "object", "properties": { "prompt": { "type": "string" } }, "required": ["prompt"] } }),
+        json!({ "name": "test_elicitation", "description": "Client elicitation fixture", "inputSchema": { "type": "object", "properties": { "message": { "type": "string" } }, "required": ["message"] } }),
+        json!({ "name": "test_elicitation_sep1034_defaults", "description": "SEP-1034 defaults fixture", "inputSchema": empty }),
+        json!({ "name": "test_elicitation_sep1330_enums", "description": "SEP-1330 enums fixture", "inputSchema": empty }),
+        json!({
+            "name": "json_schema_2020_12_tool",
+            "description": "Tool with JSON Schema 2020-12 features",
+            "inputSchema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "$defs": { "address": { "type": "object", "properties": { "street": { "type": "string" }, "city": { "type": "string" } } } },
+                "properties": { "name": { "type": "string" }, "address": { "$ref": "#/$defs/address" } },
+                "additionalProperties": false
+            }
+        }),
+    ]
+}
+
+fn fixture_elicit(call_client: ClientCaller<'_>, message: &str, schema: Value) -> Value {
+    match call_client(
+        "elicitation/create",
+        json!({ "message": message, "requestedSchema": schema }),
+    ) {
+        Ok(v) => {
+            json!({ "content": [{ "type": "text", "text": format!("Elicitation completed: {}", v["result"]) }] })
+        }
+        Err(e) => json!({ "isError": true, "content": [{ "type": "text", "text": e }] }),
+    }
+}
+
+fn fixture_call_tool(
+    name: &str,
+    params: &Value,
+    on_notify: &mut dyn FnMut(&Value),
+    call_client: ClientCaller<'_>,
+) -> Option<Value> {
+    let args = params
+        .get("arguments")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    match name {
+        "test_simple_text" | "json_schema_2020_12_tool" => Some(
+            json!({ "content": [{ "type": "text", "text": "This is a simple text response for testing." }] }),
+        ),
+        "test_image_content" => Some(
+            json!({ "content": [{ "type": "image", "data": PNG_1X1_B64, "mimeType": "image/png" }] }),
+        ),
+        "test_audio_content" => Some(
+            json!({ "content": [{ "type": "audio", "data": WAV_MIN_B64, "mimeType": "audio/wav" }] }),
+        ),
+        "test_embedded_resource" => Some(
+            json!({ "content": [{ "type": "resource", "resource": { "uri": "test://embedded-resource", "mimeType": "text/plain", "text": "This is an embedded resource content." } }] }),
+        ),
+        "test_multiple_content_types" => Some(json!({
+            "content": [
+                { "type": "text", "text": "Multiple content types test:" },
+                { "type": "image", "data": PNG_1X1_B64, "mimeType": "image/png" },
+                { "type": "resource", "resource": { "uri": "test://mixed-content-resource", "mimeType": "application/json", "text": "{\"test\":\"data\",\"value\":123}" } }
+            ]
+        })),
+        "test_tool_with_logging" => {
+            for (i, msg) in [
+                "Tool execution started",
+                "Tool processing data",
+                "Tool execution completed",
+            ]
+            .iter()
+            .enumerate()
+            {
+                if i > 0 {
+                    thread::sleep(Duration::from_millis(25));
+                }
+                on_notify(
+                    &json!({ "jsonrpc": "2.0", "method": "notifications/message", "params": { "level": "info", "logger": "conformance", "data": msg } }),
+                );
+            }
+            Some(json!({ "content": [{ "type": "text", "text": "Logging tool finished" }] }))
+        }
+        "test_error_handling" => Some(
+            json!({ "isError": true, "content": [{ "type": "text", "text": "This tool intentionally returns an error for testing" }] }),
+        ),
+        "test_tool_with_progress" => {
+            if let Some(tok) = params.pointer("/_meta/progressToken") {
+                for (i, p) in [0_u64, 50, 100].iter().enumerate() {
+                    if i > 0 {
+                        thread::sleep(Duration::from_millis(25));
+                    }
+                    on_notify(
+                        &json!({ "jsonrpc": "2.0", "method": "notifications/progress", "params": { "progressToken": tok, "progress": p, "total": 100 } }),
+                    );
+                }
+            }
+            Some(json!({ "content": [{ "type": "text", "text": "Progress tool finished" }] }))
+        }
+        "test_reconnection" => Some(
+            json!({ "content": [{ "type": "text", "text": "Reconnection test completed successfully" }] }),
+        ),
+        "test_sampling" => {
+            let prompt = args.get("prompt").and_then(Value::as_str).unwrap_or("");
+            Some(
+                match call_client(
+                    "sampling/createMessage",
+                    json!({ "messages": [{ "role": "user", "content": { "type": "text", "text": prompt } }], "maxTokens": 100 }),
+                ) {
+                    Ok(v) => {
+                        json!({ "content": [{ "type": "text", "text": format!("LLM response: {}", v.pointer("/result/content/text").and_then(Value::as_str).unwrap_or("ok")) }] })
+                    }
+                    Err(e) => {
+                        json!({ "isError": true, "content": [{ "type": "text", "text": e }] })
+                    }
+                },
+            )
+        }
+        "test_elicitation" => Some(fixture_elicit(
+            call_client,
+            args.get("message").and_then(Value::as_str).unwrap_or(""),
+            json!({
+                "type": "object",
+                "properties": { "username": { "type": "string", "description": "User's response" }, "email": { "type": "string", "description": "User's email address" } },
+                "required": ["username", "email"]
+            }),
+        )),
+        "test_elicitation_sep1034_defaults" => Some(fixture_elicit(
+            call_client,
+            "Confirm defaults",
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "default": "John Doe" },
+                    "age": { "type": "integer", "default": 30 },
+                    "score": { "type": "number", "default": 95.5 },
+                    "status": { "type": "string", "enum": ["active", "inactive", "pending"], "default": "active" },
+                    "verified": { "type": "boolean", "default": true }
+                }
+            }),
+        )),
+        "test_elicitation_sep1330_enums" => Some(fixture_elicit(
+            call_client,
+            "Select enum options",
+            json!({
+                "type": "object",
+                "properties": {
+                    "untitledSingle": { "type": "string", "enum": ["option1", "option2", "option3"] },
+                    "titledSingle": { "type": "string", "oneOf": [{ "const": "value1", "title": "First Option" }, { "const": "value2", "title": "Second Option" }] },
+                    "legacyEnum": { "type": "string", "enum": ["opt1", "opt2", "opt3"], "enumNames": ["Option One", "Option Two", "Option Three"] },
+                    "untitledMulti": { "type": "array", "items": { "type": "string", "enum": ["option1", "option2", "option3"] } },
+                    "titledMulti": { "type": "array", "items": { "anyOf": [{ "const": "value1", "title": "First Choice" }, { "const": "value2", "title": "Second Choice" }] } }
+                }
+            }),
+        )),
+        _ => None,
+    }
+}
+
+fn negotiate_version(requested: Option<&str>) -> &'static str {
     if let Some(req) = requested
         && let Some(&matched) = SUPPORTED_MCP_VERSIONS.iter().find(|&&v| v == req)
     {
@@ -45,7 +316,7 @@ fn builtin_seed_tools() -> [Value; 3] {
             "description": "Inspect project stack signals, candidate starter rows, and the .edict.jsonl v0 schema so AI can propose tailored governance laws, gates, and ratchets.",
             "inputSchema": { "type": "object", "properties": {} }
         }),
-        crate::book_store::edict_query_tool_schema(),
+        edict_query_tool_schema(),
         json!({
             "name": "edict_stage_rows",
             "description": "Validate and stage proposed .edict.jsonl governance rows into the project canon with toggle forced to 0 (disabled) for human review.",
@@ -99,7 +370,7 @@ fn call_builtin_tool(
                 "content": [{ "type": "text", "text": guide.to_string() }]
             }))
         }
-        "edict_query" => Some(match crate::book_store::execute_edict_query(store, &args) {
+        "edict_query" => Some(match execute_edict_query(store, &args) {
             Ok(payload) => json!({
                 "content": [{
                     "type": "text",
@@ -179,8 +450,8 @@ fn list_all_tools(project: &Path, store: &EdictStore, upstreams: &UpstreamPool) 
             list.push(builtin);
         }
     }
-    if fixtures::enabled(project) {
-        for tool in fixtures::tool_definitions() {
+    if fixtures_enabled(project) {
+        for tool in fixture_tools() {
             if let Some(name) = tool.get("name").and_then(Value::as_str)
                 && seen.insert(name.to_string())
             {
@@ -319,8 +590,8 @@ fn dispatch_tool_call(
         Ok(res)
     } else if let Some(res) = call_builtin_tool(name, params, project, canon_target, store) {
         Ok(res)
-    } else if fixtures::enabled(project)
-        && let Some(res) = fixtures::call_tool(name, params, on_notify, call_client)
+    } else if fixtures_enabled(project)
+        && let Some(res) = fixture_call_tool(name, params, on_notify, call_client)
     {
         Ok(res)
     } else {
@@ -356,8 +627,8 @@ fn resources_list_json(project: &Path, store: &EdictStore) -> Value {
             }
         }
     }
-    if fixtures::enabled(project) {
-        resources.extend(fixtures::resource_definitions());
+    if fixtures_enabled(project) {
+        resources.extend(fixture_resources());
     }
     json!({ "resources": resources })
 }
@@ -368,8 +639,8 @@ fn read_resource(
     store: &EdictStore,
     uri: &str,
 ) -> Result<Value, String> {
-    if fixtures::enabled(project)
-        && let Some(res) = fixtures::read_resource(uri)
+    if fixtures_enabled(project)
+        && let Some(res) = fixture_read_resource(uri)
     {
         return Ok(res);
     }
@@ -406,45 +677,8 @@ fn read_resource(
     }))
 }
 
-#[cfg(test)]
-fn resolve_canon_for_project(project: &Path, store: &EdictStore) -> CanonLocation {
-    if store.root_file == "data.jsonl" {
-        CanonLocation::from_path(&project.join(".edict"))
-    } else {
-        CanonLocation::from_path(&project.join(&store.root_file))
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn handle_jsonrpc(
-    req: &Value,
-    project: &Path,
-    store: &EdictStore,
-    otel: &OtelClient,
-    upstreams: &UpstreamPool,
-    on_notify: &mut dyn FnMut(&Value),
-) -> Option<Value> {
-    let loc = resolve_canon_for_project(project, store);
-    let canon_target = if loc.root_file == "data.jsonl" {
-        loc.dir
-    } else {
-        loc.root_path()
-    };
-    let mut no_client = |_: &str, _: Value| Err("Client RPC requires SSE session".to_string());
-    handle_jsonrpc_ext(
-        req,
-        project,
-        &canon_target,
-        store,
-        otel,
-        upstreams,
-        on_notify,
-        &mut no_client,
-    )
-}
-
 #[allow(clippy::too_many_arguments)]
-pub(super) fn handle_jsonrpc_ext(
+pub(crate) fn handle_jsonrpc_ext(
     req: &Value,
     project: &Path,
     canon_target: &Path,
@@ -512,7 +746,7 @@ pub(super) fn handle_jsonrpc_ext(
         },
         "resources/list" => resources_list_json(project, store),
         "resources/templates/list" => {
-            json!({ "resourceTemplates": if fixtures::enabled(project) { fixtures::resource_templates() } else { Vec::new() } })
+            json!({ "resourceTemplates": if fixtures_enabled(project) { fixture_resource_templates() } else { Vec::new() } })
         }
         "resources/read" => match read_resource(
             project,
@@ -528,7 +762,7 @@ pub(super) fn handle_jsonrpc_ext(
             }
         },
         "prompts/list" => {
-            json!({ "prompts": if fixtures::enabled(project) { fixtures::prompt_definitions() } else { Vec::new() } })
+            json!({ "prompts": if fixtures_enabled(project) { fixture_prompts() } else { Vec::new() } })
         }
         "prompts/get" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
@@ -536,8 +770,8 @@ pub(super) fn handle_jsonrpc_ext(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            if fixtures::enabled(project)
-                && let Some(res) = fixtures::get_prompt(name, &args)
+            if fixtures_enabled(project)
+                && let Some(res) = fixture_get_prompt(name, &args)
             {
                 res
             } else {

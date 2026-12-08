@@ -1,15 +1,12 @@
-use super::canon::{build_edict_payload, edict_dirty, handle_save};
-use super::emit_mcp_event;
-use super::fixtures;
-use super::rpc::handle_jsonrpc_ext;
-use super::upstream::UpstreamPool;
-use crate::gate::VcsKind;
-use crate::model::{CanonLocation, EdictStore};
+use crate::canon::{CanonLocation, EdictStore, build_edict_payload, edict_dirty, handle_save};
+use crate::engine::VcsKind;
 use crate::otel::OtelClient;
+use crate::rpc::{fixtures_enabled, handle_jsonrpc_ext};
+use crate::upstream::UpstreamPool;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Mutex,
@@ -23,10 +20,83 @@ use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 const MCP_PORT_START: u16 = 4200;
 const MCP_PORT_END: u16 = 4299;
 
-const UI_CSP: &str = include_str!("../../../../.cache/ui/csp.txt");
-const EMBEDDED_UI_HTML: &[u8] = include_bytes!("../../../../.cache/ui/index.min.html");
+fn emit_mcp_event(stdio_mode: bool, payload: Value) {
+    let line = payload.to_string();
+    if stdio_mode {
+        let mut err = io::stderr();
+        let _ = writeln!(err, "{line}");
+        let _ = err.flush();
+    } else {
+        let mut out = io::stdout();
+        let _ = writeln!(out, "{line}");
+        let _ = out.flush();
+    }
+}
 
-fn respond_with_ct<R: Read>(req: Request, mut resp: Response<R>, ct: &str) {
+#[cfg(any(unix, windows))]
+fn install_signal_handler(server: &Arc<Server>, shutting_down: &Arc<AtomicBool>, stdio_mode: bool) {
+    let srv = Arc::clone(server);
+    let flag = Arc::clone(shutting_down);
+    let _ = ctrlc::set_handler(move || {
+        if !flag.swap(true, Ordering::SeqCst) {
+            emit_mcp_event(
+                stdio_mode,
+                json!({
+                    "event": "edict.mcp.draining",
+                    "mode": if stdio_mode { "stdio" } else { "http" }
+                }),
+            );
+            srv.unblock();
+        }
+    });
+}
+
+#[cfg(not(any(unix, windows)))]
+fn install_signal_handler(
+    _server: &Arc<Server>,
+    _shutting_down: &Arc<AtomicBool>,
+    _stdio_mode: bool,
+) {
+}
+
+fn resolve_dashboard_path() -> Option<PathBuf> {
+    if let Ok(raw) = std::env::var("EDICT_MCP_DASHBOARD_FILE") {
+        let p = PathBuf::from(raw.trim());
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let sibling = exe.with_file_name("edict-mcp.html");
+        if sibling.is_file() {
+            return Some(sibling);
+        }
+    }
+    let repo_cache = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.cache/ui");
+    for candidate in [
+        repo_cache.join("edict-mcp.html"),
+        repo_cache.join("index.min.html"),
+    ] {
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn extract_meta_csp(html: &str) -> Option<&str> {
+    let start = html.find("http-equiv=\"Content-Security-Policy\"")?;
+    let end = html[start..].find('>')? + start;
+    let val = html[start..end]
+        .split_once("content=\"")?
+        .1
+        .split('"')
+        .next()?
+        .trim();
+    (!val.is_empty()).then_some(val)
+}
+
+fn respond_with_ct<R: Read>(req: Request, mut resp: Response<R>, ct: &str, csp: Option<&str>) {
     let headers = [
         ("Content-Type", ct),
         ("Cross-Origin-Opener-Policy", "same-origin"),
@@ -34,12 +104,16 @@ fn respond_with_ct<R: Read>(req: Request, mut resp: Response<R>, ct: &str) {
         ("Cross-Origin-Resource-Policy", "same-origin"),
         ("X-Content-Type-Options", "nosniff"),
         ("Cache-Control", "no-store"),
-        ("Content-Security-Policy", UI_CSP),
     ];
     for (k, v) in headers {
         if let Ok(h) = Header::from_bytes(k, v) {
             resp = resp.with_header(h);
         }
+    }
+    if let Some(policy) = csp
+        && let Ok(h) = Header::from_bytes("Content-Security-Policy", policy)
+    {
+        resp = resp.with_header(h);
     }
     let _ = req.respond(resp);
 }
@@ -49,7 +123,7 @@ fn respond_mcp_json(req: Request, body: String, session_id: &str) {
     if let Ok(h) = Header::from_bytes("mcp-session-id", session_id) {
         resp = resp.with_header(h);
     }
-    respond_with_ct(req, resp, "application/json");
+    respond_with_ct(req, resp, "application/json", None);
 }
 
 fn is_loopback_authority(val: &str) -> bool {
@@ -112,7 +186,7 @@ fn header_val(req: &Request, name: &'static str) -> Option<String> {
         .map(|h| h.value.as_str().trim().to_string())
 }
 
-pub(super) fn bind_http_server() -> Result<Arc<Server>, String> {
+fn bind_http_server() -> Result<Arc<Server>, String> {
     if let Ok(raw) = std::env::var("EDICT_MCP_PORT")
         && let Ok(port) = raw.trim().parse::<u16>()
     {
@@ -237,7 +311,7 @@ fn serve_mcp_sse_post(
     if write_sse_headers(&mut writer, &session_id).is_err() {
         return;
     }
-    if fixtures::enabled(project)
+    if fixtures_enabled(project)
         && parsed.get("method").and_then(Value::as_str) == Some("tools/call")
         && parsed.pointer("/params/name").and_then(Value::as_str) == Some("test_reconnection")
     {
@@ -314,6 +388,7 @@ fn dispatch_mcp_http(
             Response::from_string(json!({ "error": msg }).to_string())
                 .with_status_code(StatusCode(403)),
             "application/json",
+            None,
         );
         return;
     }
@@ -323,6 +398,7 @@ fn dispatch_mcp_http(
             Response::from_string("POST /mcp disabled in --stdio mode")
                 .with_status_code(StatusCode(405)),
             "text/plain; charset=utf-8",
+            None,
         );
         return;
     }
@@ -331,6 +407,7 @@ fn dispatch_mcp_http(
             req,
             Response::empty(StatusCode(200)),
             "text/plain; charset=utf-8",
+            None,
         );
         return;
     }
@@ -353,6 +430,7 @@ fn dispatch_mcp_http(
             req,
             Response::from_string("Method Not Allowed").with_status_code(StatusCode(405)),
             "text/plain; charset=utf-8",
+            None,
         );
         return;
     }
@@ -361,6 +439,7 @@ fn dispatch_mcp_http(
             req,
             Response::from_string("Method Not Allowed").with_status_code(StatusCode(405)),
             "text/plain; charset=utf-8",
+            None,
         );
         return;
     }
@@ -382,6 +461,7 @@ fn dispatch_mcp_http(
             req,
             Response::empty(StatusCode(202)),
             "text/plain; charset=utf-8",
+            None,
         );
         return;
     }
@@ -428,6 +508,7 @@ fn dispatch_mcp_http(
             req,
             Response::empty(StatusCode(202)),
             "text/plain; charset=utf-8",
+            None,
         );
     }
 }
@@ -461,7 +542,7 @@ fn handle_api_route(
             "dirty": edict_dirty(project, edict_dir)
         })
         .to_string();
-        respond_with_ct(req, Response::from_string(body), "application/json");
+        respond_with_ct(req, Response::from_string(body), "application/json", None);
         return Ok(());
     }
     if *method == Method::Get && url == "/api/edict" {
@@ -469,6 +550,7 @@ fn handle_api_route(
             req,
             Response::from_string(build_edict_payload(project, edict_dir, upstreams).to_string()),
             "application/json",
+            None,
         );
         return Ok(());
     }
@@ -479,6 +561,7 @@ fn handle_api_route(
                 Response::from_string(json!({ "error": msg }).to_string())
                     .with_status_code(StatusCode(403)),
                 "application/json",
+                None,
             );
             return Ok(());
         }
@@ -494,6 +577,7 @@ fn handle_api_route(
             req,
             Response::from_string(payload.to_string()).with_status_code(StatusCode(status)),
             "application/json",
+            None,
         );
         return Ok(());
     }
@@ -513,6 +597,7 @@ fn handle_api_route(
             req,
             Response::empty(StatusCode(204)),
             "text/plain; charset=utf-8",
+            None,
         );
         return Ok(());
     }
@@ -533,6 +618,7 @@ fn serve_ui_asset(req: Request, url: &str, ui_root: &Path) {
             req,
             Response::from_string("Forbidden").with_status_code(StatusCode(403)),
             "text/plain; charset=utf-8",
+            None,
         );
         return;
     }
@@ -548,18 +634,46 @@ fn serve_ui_asset(req: Request, url: &str, ui_root: &Path) {
         } else {
             "application/octet-stream"
         };
-        respond_with_ct(req, Response::from_data(bytes), ct);
+        let csp = if rel.ends_with(".html") {
+            std::str::from_utf8(&bytes)
+                .ok()
+                .and_then(extract_meta_csp)
+                .map(str::to_owned)
+        } else {
+            None
+        };
+        respond_with_ct(req, Response::from_data(bytes), ct, csp.as_deref());
     } else if rel == "index.html" {
-        respond_with_ct(
-            req,
-            Response::from_data(EMBEDDED_UI_HTML),
-            "text/html; charset=utf-8",
-        );
+        if let Some(path) = resolve_dashboard_path()
+            && let Ok(bytes) = fs::read(path)
+        {
+            let csp = std::str::from_utf8(&bytes)
+                .ok()
+                .and_then(extract_meta_csp)
+                .map(str::to_owned);
+            respond_with_ct(
+                req,
+                Response::from_data(bytes),
+                "text/html; charset=utf-8",
+                csp.as_deref(),
+            );
+        } else {
+            respond_with_ct(
+                req,
+                Response::from_string(
+                    "UI disabled: place edict-mcp.html next to binary or set EDICT_MCP_DASHBOARD_FILE",
+                )
+                .with_status_code(StatusCode(404)),
+                "text/plain; charset=utf-8",
+                None,
+            );
+        }
     } else {
         respond_with_ct(
             req,
             Response::from_string("Not Found").with_status_code(StatusCode(404)),
             "text/plain; charset=utf-8",
+            None,
         );
     }
 }
@@ -624,4 +738,85 @@ pub(crate) fn serve_http_loop(
             break;
         }
     }
+}
+
+pub fn run_mcp(project: &Path, edict_dir: &Path, stdio_mode: bool) -> Result<(), String> {
+    let server = bind_http_server()?;
+    let shutting_down = Arc::new(AtomicBool::new(false));
+    let upstreams = Arc::new(UpstreamPool::default());
+    install_signal_handler(&server, &shutting_down, stdio_mode);
+
+    if !stdio_mode {
+        serve_http_loop(
+            server,
+            shutting_down,
+            project.to_path_buf(),
+            edict_dir.to_path_buf(),
+            false,
+            Arc::clone(&upstreams),
+        );
+        upstreams.shutdown();
+        emit_mcp_event(
+            false,
+            json!({ "event": "edict.mcp.stopped", "mode": "http" }),
+        );
+        return Ok(());
+    }
+
+    let srv_bg = Arc::clone(&server);
+    let flag_bg = Arc::clone(&shutting_down);
+    let p_bg = project.to_path_buf();
+    let e_bg = edict_dir.to_path_buf();
+    let up_bg = Arc::clone(&upstreams);
+    let http_handle =
+        thread::spawn(move || serve_http_loop(srv_bg, flag_bg, p_bg, e_bg, true, up_bg));
+
+    let otel = OtelClient::from_env();
+    let stdin = io::stdin();
+    let mut stdout = io::stdout();
+    for line in stdin.lock().lines().map_while(Result::ok) {
+        if shutting_down.load(Ordering::SeqCst) {
+            break;
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let (Ok(req), Ok(store)) = (
+            serde_json::from_str::<Value>(&line),
+            EdictStore::load_or_empty(edict_dir),
+        ) {
+            let mut emit_notify = |n: &Value| {
+                let _ = writeln!(stdout, "{n}");
+                let _ = stdout.flush();
+            };
+            let mut no_client = |_: &str, _: Value| Err("Client RPC requires SSE".to_string());
+            if let Some(resp) = handle_jsonrpc_ext(
+                &req,
+                project,
+                edict_dir,
+                &store,
+                &otel,
+                &upstreams,
+                &mut emit_notify,
+                &mut no_client,
+            ) {
+                let _ = writeln!(stdout, "{resp}");
+                let _ = stdout.flush();
+            }
+        }
+        if shutting_down.load(Ordering::SeqCst) {
+            break;
+        }
+    }
+
+    shutting_down.store(true, Ordering::SeqCst);
+    server.unblock();
+    let _ = http_handle.join();
+    upstreams.shutdown();
+    let _ = stdout.flush();
+    emit_mcp_event(
+        true,
+        json!({ "event": "edict.mcp.stopped", "mode": "stdio" }),
+    );
+    Ok(())
 }

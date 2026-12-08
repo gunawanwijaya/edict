@@ -183,19 +183,11 @@ fn e2e_install_sh_sha256_and_tamper_rejection() {
     let _ = fs::remove_dir_all(&tmp);
 }
 
-#[test]
-fn e2e_cli_gates_git_immutability_stdio_http_and_daisy_chain() {
-    let bin = env!("CARGO_BIN_EXE_edict-mcp");
-    let tmp = temp_dir("full");
-    let proj = tmp.join("proj");
-    fs::create_dir_all(proj.join("src")).expect("mkdir proj/src");
-
-    // 2. Uninitialized repo PASS
-    let uninit = Command::new(bin).arg(&proj).output().expect("uninit");
+fn verify_cli_gates(bin: &str, proj: &Path) {
+    let uninit = Command::new(bin).arg(proj).output().expect("uninit");
     assert!(uninit.status.success());
     assert!(String::from_utf8_lossy(&uninit.stdout).contains("PASS"));
 
-    // 3. Single-file .edict.jsonl gate fail, 0-toggle bypass, and advisory output
     fs::write(proj.join("src/bad.js"), "const x = eval(\"1\");\n").expect("bad.js");
     fs::write(
         proj.join(".edict.jsonl"),
@@ -205,7 +197,7 @@ fn e2e_cli_gates_git_immutability_stdio_http_and_daisy_chain() {
     )
     .expect("canon");
 
-    let gate_fail = Command::new(bin).arg(&proj).output().expect("gate fail");
+    let gate_fail = Command::new(bin).arg(proj).output().expect("gate fail");
     assert!(!gate_fail.status.success());
     assert!(String::from_utf8_lossy(&gate_fail.stderr).contains("matched \"eval(\""));
 
@@ -216,7 +208,7 @@ fn e2e_cli_gates_git_immutability_stdio_http_and_daisy_chain() {
          [1,\"law\",\"adv/const\",\"advisory\",\"^src/.*\\\\.js$\",\"^$\",\"const \",\"Prefer let\",\"Advisory test\"]\n",
     )
     .expect("canon toggle 0");
-    let adv_pass = Command::new(bin).arg(&proj).output().expect("adv pass");
+    let adv_pass = Command::new(bin).arg(proj).output().expect("adv pass");
     assert!(adv_pass.status.success());
     let combined = format!(
         "{}{}",
@@ -224,8 +216,9 @@ fn e2e_cli_gates_git_immutability_stdio_http_and_daisy_chain() {
         String::from_utf8_lossy(&adv_pass.stderr)
     );
     assert!(combined.contains("ADVISORY"));
+}
 
-    // 4. GATE_MUTATED_WORKTREE catches rogue mutating gate inside a Git repo
+fn verify_git_immutability(bin: &str, proj: &Path) {
     for args in [
         &["init", "-q"][..],
         &["config", "user.email", "e2e@edict.local"],
@@ -236,12 +229,13 @@ fn e2e_cli_gates_git_immutability_stdio_http_and_daisy_chain() {
         assert!(
             Command::new("git")
                 .args(args)
-                .current_dir(&proj)
+                .current_dir(proj)
                 .status()
                 .expect("git")
                 .success()
         );
     }
+
     #[cfg(unix)]
     {
         fs::write(
@@ -249,7 +243,7 @@ fn e2e_cli_gates_git_immutability_stdio_http_and_daisy_chain() {
             "[\"builtin:v0\"]\n[1,\"gate\",\"rogue-mutator\",[\"sh\",\"-c\",\"echo dirty > rogue.tmp\"],5]\n",
         )
         .expect("rogue");
-        let mut_out = Command::new(bin).arg(&proj).output().expect("rogue run");
+        let mut_out = Command::new(bin).arg(proj).output().expect("rogue run");
         assert!(!mut_out.status.success());
         let mut_txt = format!(
             "{}{}",
@@ -259,8 +253,11 @@ fn e2e_cli_gates_git_immutability_stdio_http_and_daisy_chain() {
         assert!(mut_txt.contains("GATE_MUTATED_WORKTREE"));
         let _ = fs::remove_file(proj.join("rogue.tmp"));
     }
+    #[cfg(not(unix))]
+    let _ = bin;
+}
 
-    // 5. Stdio MCP JSON-RPC round-trip (including built-in edict_seed_guide & edict_query)
+fn verify_stdio_rpc(bin: &str, proj: &Path) {
     fs::write(
         proj.join(".edict.jsonl"),
         "[\"builtin:v0\"]\n\
@@ -270,7 +267,7 @@ fn e2e_cli_gates_git_immutability_stdio_http_and_daisy_chain() {
     .expect("stdio canon");
     let mut stdio = Command::new(bin)
         .args(["serve"])
-        .arg(&proj)
+        .arg(proj)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -289,20 +286,19 @@ fn e2e_cli_gates_git_immutability_stdio_http_and_daisy_chain() {
         .expect("write rpc");
     let stdio_res = stdio.wait_with_output().expect("wait stdio");
     let stdio_txt = String::from_utf8_lossy(&stdio_res.stdout);
-    assert!(
-        stdio_txt.contains("\"serverInfo\"")
-            && stdio_txt.contains("\"edict_seed_guide\"")
-            && stdio_txt.contains("\"edict_query\"")
-            && stdio_txt.contains("pong:ok")
-            && stdio_txt.contains("law:sec/no-eval")
-    );
+    assert!(stdio_txt.contains("\"serverInfo\""));
+    assert!(stdio_txt.contains("\"edict_seed_guide\""));
+    assert!(stdio_txt.contains("\"edict_query\""));
+    assert!(stdio_txt.contains("pong:ok"));
+    assert!(stdio_txt.contains("law:sec/no-eval"));
+}
 
-    // 6 & 7. HTTP MCP server + 4200+ port step-up + SIGTERM + CSP/COOP + CSRF/200/409 save
+fn verify_http_workbench_and_save(bin: &str, tmp: &Path, proj: &Path) {
     let log1 = tmp.join("http1.ndjson");
     let log2 = tmp.join("http2.ndjson");
     let mut cmd1 = Command::new(bin);
     cmd1.args(["serve", "--http"])
-        .arg(&proj)
+        .arg(proj)
         .stdout(Stdio::from(File::create(&log1).expect("log1")))
         .stderr(Stdio::null());
     let _srv1 = ChildGuard::spawn(cmd1);
@@ -310,7 +306,7 @@ fn e2e_cli_gates_git_immutability_stdio_http_and_daisy_chain() {
 
     let mut cmd2 = Command::new(bin);
     cmd2.args(["serve", "--http"])
-        .arg(&proj)
+        .arg(proj)
         .stdout(Stdio::from(File::create(&log2).expect("log2")))
         .stderr(Stdio::null());
     #[cfg_attr(not(unix), allow(unused_mut))]
@@ -355,13 +351,8 @@ fn e2e_cli_gates_git_immutability_stdio_http_and_daisy_chain() {
     );
     assert_eq!(csrf_code, 403);
 
-    let (save_code, _, _) = http_req(
-        &url1,
-        "POST",
-        "/api/save",
-        &[("Content-Type", "application/json"), ("X-Edict-CSRF", "1")],
-        &save_body,
-    );
+    let csrf_hdrs = [("Content-Type", "application/json"), ("X-Edict-CSRF", "1")];
+    let (save_code, _, _) = http_req(&url1, "POST", "/api/save", &csrf_hdrs, &save_body);
     assert_eq!(save_code, 200);
     assert!(
         fs::read_to_string(proj.join(".edict.jsonl"))
@@ -369,68 +360,75 @@ fn e2e_cli_gates_git_immutability_stdio_http_and_daisy_chain() {
             .contains("\n[0,\"tool\",\"ping-tool\"")
     );
 
-    let (stale_code, _, _) = http_req(
-        &url1,
-        "POST",
-        "/api/save",
-        &[("Content-Type", "application/json"), ("X-Edict-CSRF", "1")],
-        &save_body,
-    );
+    let (stale_code, _, _) = http_req(&url1, "POST", "/api/save", &csrf_hdrs, &save_body);
     assert_eq!(stale_code, 409);
+}
 
-    // 8. Daisy-chained single-file edict (-f front.jsonl -> -f back.jsonl)
-    #[cfg(unix)]
-    {
-        fs::write(
-            proj.join("back.jsonl"),
+#[cfg(unix)]
+fn verify_daisy_chain(bin: &str, proj: &Path) {
+    fs::write(
+        proj.join("back.jsonl"),
+        "[\"builtin:v0\"]\n\
+         [1,\"tool\",\"stream-echo\",\"Stream\",{\"tag\":\"string\"},[\"sh\",\"-c\",\"printf 'chunk-1:%s\\\\nchunk-2:%s\\\\n' \\\"$1\\\" \\\"$1\\\"\",\"_\",\"{{tag}}\"]]\n\
+         [1,\"tool\",\"secret-tool\",\"Blocked\",{},[\"echo\",\"nope\"]]\n",
+    )
+    .expect("back.jsonl");
+    let bin_escaped = bin.replace('\\', "\\\\").replace('"', "\\\"");
+    let proj_escaped = proj
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    fs::write(
+        proj.join("front.jsonl"),
+        format!(
             "[\"builtin:v0\"]\n\
-             [1,\"tool\",\"stream-echo\",\"Stream\",{\"tag\":\"string\"},[\"sh\",\"-c\",\"printf 'chunk-1:%s\\\\nchunk-2:%s\\\\n' \\\"$1\\\" \\\"$1\\\"\",\"_\",\"{{tag}}\"]]\n\
-             [1,\"tool\",\"secret-tool\",\"Blocked\",{},[\"echo\",\"nope\"]]\n",
-        )
-        .expect("back.jsonl");
-        let bin_escaped = bin.replace('\\', "\\\\").replace('"', "\\\"");
-        let proj_escaped = proj
-            .to_string_lossy()
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"");
-        fs::write(
-            proj.join("front.jsonl"),
-            format!(
-                "[\"builtin:v0\"]\n\
-                 [1,\"tool\",\"front-local\",\"Local\",{{}},[\"echo\",\"from-front\"]]\n\
-                 [1,\"upstream\",\"back\",\"Daisy\",[\"{bin_escaped}\",\"serve\",\"{proj_escaped}\",\"-f\",\"back.jsonl\"],[\"stream-*\"]]\n"
-            ),
-        )
-        .expect("front.jsonl");
+             [1,\"tool\",\"front-local\",\"Local\",{{}},[\"echo\",\"from-front\"]]\n\
+             [1,\"upstream\",\"back\",\"Daisy\",[\"{bin_escaped}\",\"serve\",\"{proj_escaped}\",\"-f\",\"back.jsonl\"],[\"stream-*\"]]\n"
+        ),
+    )
+    .expect("front.jsonl");
 
-        let mut chain = Command::new(bin)
-            .args(["serve"])
-            .arg(&proj)
-            .args(["-f", "front.jsonl"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn chain");
-        chain
-            .stdin
-            .take()
-            .expect("chain stdin")
-            .write_all(
-                b"{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/list\"}\n\
-                  {\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"stream-echo\",\"arguments\":{\"tag\":\"v040\"}}}\n\
-                  {\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"secret-tool\",\"arguments\":{}}}\n\
-                  {\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"tools/call\",\"params\":{\"name\":\"front-local\",\"arguments\":{}}}\n",
-            )
-            .expect("write chain");
-        let chain_out =
-            String::from_utf8_lossy(&chain.wait_with_output().expect("wait chain").stdout)
-                .into_owned();
-        assert!(chain_out.contains("\"name\":\"stream-echo\""));
-        assert!(!chain_out.contains("\"name\":\"secret-tool\""));
-        assert!(chain_out.contains("chunk-1:v040"));
-        assert!(chain_out.contains("\"code\":-32601") && chain_out.contains("\"id\":12"));
-    }
+    let mut chain = Command::new(bin)
+        .args(["serve"])
+        .arg(proj)
+        .args(["-f", "front.jsonl"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn chain");
+    chain
+        .stdin
+        .take()
+        .expect("chain stdin")
+        .write_all(
+            b"{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/list\"}\n\
+              {\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"stream-echo\",\"arguments\":{\"tag\":\"v040\"}}}\n\
+              {\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"secret-tool\",\"arguments\":{}}}\n\
+              {\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"tools/call\",\"params\":{\"name\":\"front-local\",\"arguments\":{}}}\n",
+        )
+        .expect("write chain");
+    let chain_out =
+        String::from_utf8_lossy(&chain.wait_with_output().expect("wait chain").stdout).into_owned();
+    assert!(chain_out.contains("\"name\":\"stream-echo\""));
+    assert!(!chain_out.contains("\"name\":\"secret-tool\""));
+    assert!(chain_out.contains("chunk-1:v040"));
+    assert!(chain_out.contains("\"code\":-32601") && chain_out.contains("\"id\":12"));
+}
+
+#[test]
+fn e2e_cli_gates_git_immutability_stdio_http_and_daisy_chain() {
+    let bin = env!("CARGO_BIN_EXE_edict-mcp");
+    let tmp = temp_dir("full");
+    let proj = tmp.join("proj");
+    fs::create_dir_all(proj.join("src")).expect("mkdir proj/src");
+
+    verify_cli_gates(bin, &proj);
+    verify_git_immutability(bin, &proj);
+    verify_stdio_rpc(bin, &proj);
+    verify_http_workbench_and_save(bin, &tmp, &proj);
+    #[cfg(unix)]
+    verify_daisy_chain(bin, &proj);
 
     let _ = fs::remove_dir_all(&tmp);
 }

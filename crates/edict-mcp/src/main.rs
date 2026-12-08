@@ -2,6 +2,7 @@
 
 mod canon;
 mod engine;
+mod mcp_conformant;
 mod otel;
 mod rpc;
 mod server;

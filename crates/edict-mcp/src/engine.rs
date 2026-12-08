@@ -1,4 +1,4 @@
-use crate::canon::{EdictStore, LawMode};
+use crate::canon::{EdictStore, LawMode, LawRow};
 use crate::otel::{OtelClient, timestamp_ns};
 use edict::{
     BareOps, Edge, EdictErr, EdictResult, GraphStore, IntVec, LawBook, MemStore, NodeRow,
@@ -158,7 +158,6 @@ fn hash_dim(seed: u32, bytes: &[u8]) -> u16 {
     (h as u16) & 0x0fff
 }
 
-/// Deterministic zero-float sparse feature synthesizer (tokens + character 3-grams in 4096 dims).
 pub fn synth_sparse_vec(head: &str, body: &str) -> IntVec {
     let mut pairs = Vec::new();
     for (text, tok_w, tri_w) in [(head, 40_i16, 10_i16), (body, 16_i16, 4_i16)] {
@@ -231,30 +230,59 @@ fn make_row(
     row
 }
 
+fn compile_law_regex(law: &LawRow) -> Result<CanonRule, String> {
+    let err_fn = || {
+        format!(
+            "LAW_REGEX_INVALID [{}]: check include/exclude/pattern",
+            law.id
+        )
+    };
+    let exc = (!law.exclude.is_empty() && law.exclude != "^$")
+        .then(|| Regex::new(&law.exclude))
+        .transpose()
+        .map_err(|_| err_fn())?;
+    let inc = Regex::new(&law.include).map_err(|_| err_fn())?;
+    let pat = Regex::new(&law.pattern).map_err(|_| err_fn())?;
+    Ok(CanonRule::ForbidRegex { inc, exc, pat })
+}
+
 pub type RatchetSpec = (String, String, String, u64, String);
 pub type CompiledGateBook = (CanonBook, Vec<String>, Vec<String>, Vec<RatchetSpec>);
 
-impl EdictStore {
-    pub fn build_canon_book(&self) -> Result<CanonBook, String> {
+struct BookBuilder<'a> {
+    store: &'a EdictStore,
+    known_ids: Vec<(String, String)>,
+    file_to_shard: Vec<(String, String)>,
+    rows: Vec<NodeRow<CanonRule>>,
+    meta: BTreeMap<String, CanonMeta>,
+}
+
+impl<'a> BookBuilder<'a> {
+    fn new(store: &'a EdictStore) -> Self {
         let mut known_ids = Vec::new();
-        for l in &self.laws {
+        for l in &store.laws {
             known_ids.push((format!("law:{}", l.id), l.id.to_ascii_lowercase()));
         }
-        for g in &self.gates {
+        for g in &store.gates {
             known_ids.push((format!("gate:{}", g.id), g.id.to_ascii_lowercase()));
         }
-        for r in &self.ratchets {
+        for r in &store.ratchets {
             known_ids.push((
                 format!("ratchet:{}:{}", r.file, r.kind),
                 r.kind.to_ascii_lowercase(),
             ));
         }
+        Self {
+            store,
+            known_ids,
+            file_to_shard: Vec::new(),
+            rows: Vec::new(),
+            meta: BTreeMap::new(),
+        }
+    }
 
-        let mut file_to_shard = Vec::new();
-        let mut rows = Vec::new();
-        let mut meta = BTreeMap::new();
-
-        for (name, shard_ref) in &self.meta.shards {
+    fn add_shards(&mut self) {
+        for (name, shard_ref) in &self.store.meta.shards {
             let shard_id = format!("shard:{name}");
             let files: Vec<String> = shard_ref
                 .files()
@@ -263,7 +291,7 @@ impl EdictStore {
                 .collect();
             let mut edges = Vec::new();
             for f in &files {
-                file_to_shard.push((f.clone(), shard_id.clone()));
+                self.file_to_shard.push((f.clone(), shard_id.clone()));
                 edges.push(Edge {
                     rel: String::from("includes_file"),
                     target: format!("file:{f}"),
@@ -271,7 +299,7 @@ impl EdictStore {
                 });
             }
             let joined = files.join(", ");
-            rows.push(make_row(
+            self.rows.push(make_row(
                 shard_id.clone(),
                 true,
                 "canon.meta",
@@ -279,58 +307,38 @@ impl EdictStore {
                 edges,
                 synth_sparse_vec(name, &joined),
             ));
-            meta.insert(
+            self.meta.insert(
                 shard_id,
                 CanonMeta {
                     kind: "shard",
                     raw_id: name.clone(),
-                    source_file: self.root_file.clone(),
+                    source_file: self.store.root_file.clone(),
                     mode: None,
                     title: format!("Shard {name}"),
                     spec: joined,
                 },
             );
         }
+    }
 
-        for law in &self.laws {
+    fn add_laws(&mut self) -> Result<(), String> {
+        for law in &self.store.laws {
             let node_id = format!("law:{}", law.id);
             let enabled = law.toggle != 0;
             let (op, rule) = if !enabled || law.pattern.is_empty() {
                 ("canon.meta", CanonRule::Inactive)
             } else {
-                let exc = (!law.exclude.is_empty() && law.exclude != "^$")
-                    .then(|| Regex::new(&law.exclude))
-                    .transpose()
-                    .map_err(|_| {
-                        format!(
-                            "LAW_REGEX_INVALID [{}]: check include/exclude/pattern",
-                            law.id
-                        )
-                    })?;
-                let inc = Regex::new(&law.include).map_err(|_| {
-                    format!(
-                        "LAW_REGEX_INVALID [{}]: check include/exclude/pattern",
-                        law.id
-                    )
-                })?;
-                let pat = Regex::new(&law.pattern).map_err(|_| {
-                    format!(
-                        "LAW_REGEX_INVALID [{}]: check include/exclude/pattern",
-                        law.id
-                    )
-                })?;
-                ("law.forbid_regex", CanonRule::ForbidRegex { inc, exc, pat })
+                ("law.forbid_regex", compile_law_regex(law)?)
             };
-
             let body = format!("{} {} {}", law.title, law.spec, law.include);
             let edges = build_refs_edges(
                 &node_id,
                 &law.source_file,
                 &body,
-                &known_ids,
-                &file_to_shard,
+                &self.known_ids,
+                &self.file_to_shard,
             );
-            rows.push(make_row(
+            self.rows.push(make_row(
                 node_id.clone(),
                 enabled,
                 op,
@@ -338,7 +346,7 @@ impl EdictStore {
                 edges,
                 synth_sparse_vec(&format!("{} {}", law.id, law.title), &law.spec),
             ));
-            meta.insert(
+            self.meta.insert(
                 node_id,
                 CanonMeta {
                     kind: "law",
@@ -350,19 +358,27 @@ impl EdictStore {
                 },
             );
         }
+        Ok(())
+    }
 
-        for (idx, r) in self.ratchets.iter().enumerate() {
+    fn add_ratchets(&mut self) {
+        for (idx, r) in self.store.ratchets.iter().enumerate() {
             let node_id = format!("ratchet:{}:{}:{idx}", r.file, r.kind);
             let enabled = r.toggle != 0;
             let spec = format!("file={} kind={} max={}", r.file, r.kind, r.max);
-            let mut edges =
-                build_refs_edges(&node_id, &r.source_file, &spec, &known_ids, &file_to_shard);
+            let mut edges = build_refs_edges(
+                &node_id,
+                &r.source_file,
+                &spec,
+                &self.known_ids,
+                &self.file_to_shard,
+            );
             edges.push(Edge {
                 rel: String::from("tracks_file"),
                 target: format!("file:{}", r.file.replace('\\', "/")),
                 enabled: true,
             });
-            rows.push(make_row(
+            self.rows.push(make_row(
                 node_id.clone(),
                 enabled,
                 "within",
@@ -370,7 +386,7 @@ impl EdictStore {
                 edges,
                 synth_sparse_vec(&format!("ratchet {} {}", r.kind, r.file), &spec),
             ));
-            meta.insert(
+            self.meta.insert(
                 node_id,
                 CanonMeta {
                     kind: "ratchet",
@@ -382,8 +398,10 @@ impl EdictStore {
                 },
             );
         }
+    }
 
-        for g in &self.gates {
+    fn add_gates(&mut self) {
+        for g in &self.store.gates {
             let node_id = format!("gate:{}", g.id);
             let enabled = g.toggle != 0;
             let cmd_str = g.cmd.join(" ");
@@ -391,10 +409,10 @@ impl EdictStore {
                 &node_id,
                 &g.source_file,
                 &cmd_str,
-                &known_ids,
-                &file_to_shard,
+                &self.known_ids,
+                &self.file_to_shard,
             );
-            rows.push(make_row(
+            self.rows.push(make_row(
                 node_id.clone(),
                 enabled,
                 "canon.meta",
@@ -402,7 +420,7 @@ impl EdictStore {
                 edges,
                 synth_sparse_vec(&format!("gate {}", g.id), &cmd_str),
             ));
-            meta.insert(
+            self.meta.insert(
                 node_id,
                 CanonMeta {
                     kind: "gate",
@@ -414,123 +432,154 @@ impl EdictStore {
                 },
             );
         }
+    }
 
+    fn finish(self) -> Result<CanonBook, String> {
         let mut store = MemStore::new();
         store
-            .amend_batch(rows)
+            .amend_batch(self.rows)
             .map_err(|e| format!("STORE_AMEND_ERR: {e:?}"))?;
         let book = store
             .compile_book()
             .map_err(|e| format!("BOOK_COMPILE_ERR: {e:?}"))?;
-        Ok(CanonBook { store, book, meta })
+        Ok(CanonBook {
+            store,
+            book,
+            meta: self.meta,
+        })
+    }
+}
+
+fn append_fallback_laws(
+    store: &EdictStore,
+    rows: &mut Vec<NodeRow<CanonRule>>,
+    meta: &mut BTreeMap<String, CanonMeta>,
+    law_keys: &mut Vec<String>,
+    errors: &mut Vec<String>,
+) {
+    for (idx, law) in store
+        .laws
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.toggle != 0 && !l.pattern.is_empty())
+    {
+        match compile_law_regex(law) {
+            Ok(rule) => {
+                let key = format!("law:{}:{idx}", law.id);
+                law_keys.push(key.clone());
+                rows.push(make_row(
+                    key.clone(),
+                    true,
+                    "law.forbid_regex",
+                    rule,
+                    Vec::new(),
+                    IntVec::Empty,
+                ));
+                meta.insert(
+                    key,
+                    CanonMeta {
+                        kind: "law",
+                        raw_id: law.id.clone(),
+                        source_file: law.source_file.clone(),
+                        mode: Some(law.mode.clone()),
+                        title: law.title.clone(),
+                        spec: law.spec.clone(),
+                    },
+                );
+            }
+            Err(msg) => errors.push(msg),
+        }
+    }
+}
+
+fn fallback_gate_book(store: &EdictStore) -> (CanonBook, Vec<String>, Vec<String>) {
+    let mut errors = Vec::new();
+    let mut law_keys = Vec::new();
+    let mut rows = Vec::new();
+    let mut meta = BTreeMap::new();
+    append_fallback_laws(store, &mut rows, &mut meta, &mut law_keys, &mut errors);
+
+    for (idx, r) in store
+        .ratchets
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.toggle != 0)
+    {
+        let key = format!("ratchet:{}:{}:{idx}", r.file, r.kind);
+        rows.push(make_row(
+            key.clone(),
+            true,
+            "within",
+            CanonRule::Bounds(0, r.max as i64),
+            Vec::new(),
+            IntVec::Empty,
+        ));
+        meta.insert(
+            key,
+            CanonMeta {
+                kind: "ratchet",
+                raw_id: r.kind.clone(),
+                source_file: r.source_file.clone(),
+                mode: None,
+                title: r.file.clone(),
+                spec: String::new(),
+            },
+        );
+    }
+    let mut mem = MemStore::new();
+    let _ = mem.amend_batch(rows);
+    let book = mem.compile_book().unwrap_or_default();
+    (
+        CanonBook {
+            store: mem,
+            book,
+            meta,
+        },
+        errors,
+        law_keys,
+    )
+}
+
+impl EdictStore {
+    pub fn build_canon_book(&self) -> Result<CanonBook, String> {
+        let mut builder = BookBuilder::new(self);
+        builder.add_shards();
+        builder.add_laws()?;
+        builder.add_ratchets();
+        builder.add_gates();
+        builder.finish()
     }
 
-    /// Compiles active canon rows into a `CanonBook` while collecting all regex syntax errors.
     pub fn compile_gate_book(&self) -> CompiledGateBook {
-        let mut errors = Vec::new();
-        let mut law_keys = Vec::new();
-        let mut ratchets = Vec::new();
-
-        let canon = match self.build_canon_book() {
+        let (canon, errors, mut law_keys) = match self.build_canon_book() {
             Ok(c) => {
-                for row in c.store.nodes() {
-                    if row.enabled && row.op == "law.forbid_regex" {
-                        law_keys.push(row.id.clone());
-                    }
-                }
-                c
-            }
-            Err(_) => {
-                let mut rows = Vec::new();
-                let mut meta = BTreeMap::new();
-                for (idx, law) in self
-                    .laws
+                let keys = c
+                    .store
+                    .nodes()
                     .iter()
-                    .enumerate()
-                    .filter(|(_, l)| l.toggle != 0 && !l.pattern.is_empty())
-                {
-                    let exc = (!law.exclude.is_empty() && law.exclude != "^$")
-                        .then(|| Regex::new(&law.exclude))
-                        .transpose();
-                    match (Regex::new(&law.include), exc, Regex::new(&law.pattern)) {
-                        (Ok(inc), Ok(exc), Ok(pat)) => {
-                            let key = format!("law:{}:{idx}", law.id);
-                            law_keys.push(key.clone());
-                            rows.push(make_row(
-                                key.clone(),
-                                true,
-                                "law.forbid_regex",
-                                CanonRule::ForbidRegex { inc, exc, pat },
-                                Vec::new(),
-                                IntVec::Empty,
-                            ));
-                            meta.insert(
-                                key,
-                                CanonMeta {
-                                    kind: "law",
-                                    raw_id: law.id.clone(),
-                                    source_file: law.source_file.clone(),
-                                    mode: Some(law.mode.clone()),
-                                    title: law.title.clone(),
-                                    spec: law.spec.clone(),
-                                },
-                            );
-                        }
-                        _ => errors.push(format!(
-                            "LAW_REGEX_INVALID [{}]: check include/exclude/pattern",
-                            law.id
-                        )),
-                    }
-                }
-                for (idx, r) in self
-                    .ratchets
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, r)| r.toggle != 0)
-                {
-                    let key = format!("ratchet:{}:{}:{idx}", r.file, r.kind);
-                    rows.push(make_row(
-                        key.clone(),
-                        true,
-                        "within",
-                        CanonRule::Bounds(0, r.max as i64),
-                        Vec::new(),
-                        IntVec::Empty,
-                    ));
-                    meta.insert(
-                        key,
-                        CanonMeta {
-                            kind: "ratchet",
-                            raw_id: r.kind.clone(),
-                            source_file: r.source_file.clone(),
-                            mode: None,
-                            title: r.file.clone(),
-                            spec: String::new(),
-                        },
-                    );
-                }
-                let mut store = MemStore::new();
-                let _ = store.amend_batch(rows);
-                let book = store.compile_book().unwrap_or_default();
-                CanonBook { store, book, meta }
+                    .filter(|row| row.enabled && row.op == "law.forbid_regex")
+                    .map(|row| row.id.clone())
+                    .collect();
+                (c, Vec::new(), keys)
             }
+            Err(_) => fallback_gate_book(self),
         };
-
-        for (idx, r) in self
+        let ratchets = self
             .ratchets
             .iter()
             .enumerate()
             .filter(|(_, r)| r.toggle != 0)
-        {
-            ratchets.push((
-                format!("ratchet:{}:{}:{idx}", r.file, r.kind),
-                r.file.clone(),
-                r.kind.clone(),
-                r.max,
-                r.source_file.clone(),
-            ));
-        }
-
+            .map(|(idx, r)| {
+                (
+                    format!("ratchet:{}:{}:{idx}", r.file, r.kind),
+                    r.file.clone(),
+                    r.kind.clone(),
+                    r.max,
+                    r.source_file.clone(),
+                )
+            })
+            .collect();
+        law_keys.sort();
         (canon, errors, law_keys, ratchets)
     }
 }
@@ -542,34 +591,12 @@ pub fn edict_query_tool_schema() -> Value {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "Keywords or phrase for deterministic integer sparse-vector recall (e.g. 'unsafe wasm boundary')."
-                },
-                "root_id": {
-                    "type": "string",
-                    "description": "Optional starting node ID for k-hop subgraph traversal (e.g. 'law:sec/no-unsafe', 'gate:edict-core')."
-                },
-                "rel": {
-                    "type": "string",
-                    "description": "Optional edge relation filter ('refs', 'defined_in', 'in_shard', 'tracks_file')."
-                },
-                "target": {
-                    "type": "string",
-                    "description": "Optional edge target filter for vector search (e.g. 'file:.edict.jsonl')."
-                },
-                "depth": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 4,
-                    "description": "Graph hops to expand from root_id or each vector hit (default: 1)."
-                },
-                "top_k": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 25,
-                    "description": "Maximum sparse-vector matches to return (default: 5)."
-                }
+                "query": { "type": "string", "description": "Keywords or phrase for deterministic integer sparse-vector recall." },
+                "root_id": { "type": "string", "description": "Optional starting node ID for k-hop subgraph traversal." },
+                "rel": { "type": "string", "description": "Optional edge relation filter ('refs', 'defined_in', 'in_shard', 'tracks_file')." },
+                "target": { "type": "string", "description": "Optional edge target filter for vector search." },
+                "depth": { "type": "integer", "minimum": 0, "maximum": 4, "description": "Graph hops to expand (default: 1)." },
+                "top_k": { "type": "integer", "minimum": 1, "maximum": 25, "description": "Maximum matches to return (default: 5)." }
             },
             "additionalProperties": false
         }
@@ -593,6 +620,42 @@ fn node_to_json(row: &NodeRow<CanonRule>, meta: &CanonMeta, score: Option<i64>) 
         "source": meta.source_file,
         "edges": edges,
     })
+}
+
+fn query_vector_hits(
+    canon: &CanonBook,
+    query_str: &str,
+    rel_opt: Option<&str>,
+    target_opt: Option<&str>,
+    depth: u8,
+    top_k: usize,
+) -> Result<Vec<Value>, String> {
+    let qvec = synth_sparse_vec(query_str, query_str);
+    let filter =
+        (rel_opt.is_some() || target_opt.is_some()).then(|| (rel_opt.unwrap_or(""), target_opt));
+    let hits = canon
+        .store
+        .top_k(&qvec, filter, top_k)
+        .map_err(ToOwned::to_owned)?;
+    let mut results = Vec::new();
+    for (id, score) in hits.into_iter().filter(|(_, s)| *s > 0) {
+        if let (Some(row), Some(meta)) = (canon.store.get_node(&id), canon.meta.get(&id)) {
+            let neighbors: Vec<String> = if depth > 0 {
+                canon
+                    .store
+                    .walk_ids(&id, rel_opt, depth)
+                    .into_iter()
+                    .filter(|n| n != &id)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let mut item = node_to_json(row, meta, Some(score));
+            item["neighbors"] = json!(neighbors);
+            results.push(item);
+        }
+    }
+    Ok(results)
 }
 
 pub fn execute_edict_query(store: &EdictStore, args: &Value) -> Result<Value, String> {
@@ -628,60 +691,29 @@ pub fn execute_edict_query(store: &EdictStore, args: &Value) -> Result<Value, St
         .clamp(1, 25) as usize;
 
     let canon = store.build_canon_book()?;
-
     if !root_id.is_empty() && query_str.is_empty() {
-        let ids = canon.store.walk_ids(root_id, rel_opt, depth);
-        let nodes: Vec<Value> = ids
+        let nodes: Vec<Value> = canon
+            .store
+            .walk_ids(root_id, rel_opt, depth)
             .into_iter()
             .filter_map(|id| {
-                let row = canon.store.get_node(&id)?;
-                let meta = canon.meta.get(&id)?;
-                Some(node_to_json(row, meta, None))
+                Some(node_to_json(
+                    canon.store.get_node(&id)?,
+                    canon.meta.get(&id)?,
+                    None,
+                ))
             })
             .collect();
-        return Ok(json!({
-            "mode": "subgraph",
-            "root_id": root_id,
-            "depth": depth,
-            "count": nodes.len(),
-            "nodes": nodes,
-        }));
+        return Ok(
+            json!({ "mode": "subgraph", "root_id": root_id, "depth": depth, "count": nodes.len(), "nodes": nodes }),
+        );
     }
-
     if !query_str.is_empty() {
-        let qvec = synth_sparse_vec(query_str, query_str);
-        let filter = (rel_opt.is_some() || target_opt.is_some())
-            .then(|| (rel_opt.unwrap_or(""), target_opt));
-        let hits = canon
-            .store
-            .top_k(&qvec, filter, top_k)
-            .map_err(ToOwned::to_owned)?;
-        let mut results = Vec::new();
-        for (id, score) in hits.into_iter().filter(|(_, s)| *s > 0) {
-            if let (Some(row), Some(meta)) = (canon.store.get_node(&id), canon.meta.get(&id)) {
-                let neighbors: Vec<String> = if depth > 0 {
-                    canon
-                        .store
-                        .walk_ids(&id, rel_opt, depth)
-                        .into_iter()
-                        .filter(|n| n != &id)
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                let mut item = node_to_json(row, meta, Some(score));
-                item["neighbors"] = json!(neighbors);
-                results.push(item);
-            }
-        }
-        return Ok(json!({
-            "mode": "vector_graph",
-            "query": query_str,
-            "count": results.len(),
-            "hits": results,
-        }));
+        let results = query_vector_hits(&canon, query_str, rel_opt, target_opt, depth, top_k)?;
+        return Ok(
+            json!({ "mode": "vector_graph", "query": query_str, "count": results.len(), "hits": results }),
+        );
     }
-
     let active_total = canon.store.nodes().iter().filter(|n| n.enabled).count();
     let active_gates = canon
         .store
@@ -689,11 +721,9 @@ pub fn execute_edict_query(store: &EdictStore, args: &Value) -> Result<Value, St
         .iter()
         .filter(|n| n.enabled && n.id.starts_with("gate:"))
         .count();
-    Ok(json!({
-        "mode": "summary",
-        "active_nodes": active_total,
-        "core_gates_loaded": active_gates,
-    }))
+    Ok(
+        json!({ "mode": "summary", "active_nodes": active_total, "core_gates_loaded": active_gates }),
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -774,97 +804,125 @@ fn canon_skip_set(store: &EdictStore) -> BTreeSet<String> {
     skip
 }
 
-pub fn run_all_gates(project: &Path, store: &EdictStore, otel: &OtelClient) -> Verdict {
-    let t0 = timestamp_ns();
-    let mut advisories = Vec::new();
-    let vcs = VcsKind::detect(project);
-
-    let mut missing = Vec::new();
-    for g in store.gates.iter().filter(|g| g.toggle != 0) {
-        if !command_available(project, &g.cmd[0]) {
-            missing.push(format!(
-                "GATE_CMD_MISSING [{}]: '{}' not found in PATH or project",
-                g.id, g.cmd[0]
-            ));
-        }
-    }
-    if !missing.is_empty() {
-        otel.emit_span("edict.ci", t0, timestamp_ns(), false, json!([]));
-        return Verdict {
-            ok: false,
-            errors: missing,
-            advisories,
-        };
-    }
-
-    let (book, mut errors, law_keys, ratchets) = store.compile_gate_book();
+fn check_file_laws(
+    book: &CanonBook,
+    law_keys: &[String],
+    rel_str: &str,
+    text: &str,
+    violations: &mut Vec<Value>,
+    advisories: &mut Vec<Value>,
+) {
     let mux = CanonMux;
-
-    if !law_keys.is_empty() {
-        let skip_files = canon_skip_set(store);
-        let walker = WalkBuilder::new(project)
-            .hidden(false)
-            .filter_entry(|e| {
-                !matches!(
-                    e.file_name().to_str(),
-                    Some(".git" | ".jj" | ".hg" | ".svn" | ".cache" | "target")
-                )
-            })
-            .build();
-        for entry in walker.flatten() {
-            if !entry.file_type().is_some_and(|ft| ft.is_file()) {
-                continue;
-            }
-            let Ok(rel) = entry.path().strip_prefix(project) else {
-                continue;
-            };
-            let rel_str = rel.to_string_lossy().replace('\\', "/");
-            if (rel_str.starts_with(".edict/") && !rel_str.starts_with(".edict/mcp/"))
-                || skip_files.contains(&rel_str)
-                || rel_str.ends_with(".edict-tmp")
-            {
-                continue;
-            }
-            let Ok(text) = fs::read_to_string(entry.path()) else {
-                continue;
-            };
-            let inp = CanonInput::File {
-                rel: &rel_str,
-                text: &text,
-            };
-            for key in &law_keys {
-                if let Err(EdictErr {
-                    resp: Some(CanonResp::RegexHit { line_no, snippet }),
-                    ..
-                }) = book.check(&mux, key, &inp)
-                    && let Some(meta) = book.get_meta(key)
-                {
-                    let msg = format!(
-                        "{rel_str}:{line_no} [law/{}] {} — {} ({})\n{snippet}",
-                        meta.raw_id, meta.title, meta.spec, meta.source_file
-                    );
-                    if meta.mode == Some(LawMode::Gate) {
-                        errors.push(msg);
-                    } else {
-                        advisories.push(msg);
-                    }
-                }
+    let inp = CanonInput::File { rel: rel_str, text };
+    for key in law_keys {
+        if let Err(EdictErr {
+            resp: Some(CanonResp::RegexHit { line_no, snippet }),
+            ..
+        }) = book.check(&mux, key, &inp)
+            && let Some(meta) = book.get_meta(key)
+        {
+            let item = json!({
+                "file": rel_str,
+                "line": line_no,
+                "law_id": meta.raw_id,
+                "title": meta.title,
+                "spec": meta.spec,
+                "source": meta.source_file,
+                "snippet": snippet,
+            });
+            if meta.mode == Some(LawMode::Gate) {
+                violations.push(item);
+            } else {
+                advisories.push(item);
             }
         }
     }
+}
 
-    for (key, file, kind, max, source_file) in &ratchets {
+fn scan_project_laws(
+    project: &Path,
+    store: &EdictStore,
+    book: &CanonBook,
+    law_keys: &[String],
+    max_files: Option<usize>,
+) -> (usize, Vec<Value>, Vec<Value>) {
+    if law_keys.is_empty() {
+        return (0, Vec::new(), Vec::new());
+    }
+    let mut violations = Vec::new();
+    let mut advisories = Vec::new();
+    let mut scanned = 0_usize;
+    let skip_files = canon_skip_set(store);
+    let walker = WalkBuilder::new(project)
+        .hidden(false)
+        .filter_entry(|e| {
+            !matches!(
+                e.file_name().to_str(),
+                Some(".git" | ".jj" | ".hg" | ".svn" | ".cache" | "target")
+            )
+        })
+        .build();
+
+    for entry in walker.flatten() {
+        if max_files.is_some_and(|m| scanned >= m) {
+            break;
+        }
+        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+            continue;
+        }
+        let Ok(rel) = entry.path().strip_prefix(project) else {
+            continue;
+        };
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        if (rel_str.starts_with(".edict/") && !rel_str.starts_with(".edict/mcp/"))
+            || skip_files.contains(&rel_str)
+            || rel_str.ends_with(".edict-tmp")
+        {
+            continue;
+        }
+        if let Ok(text) = fs::read_to_string(entry.path()) {
+            scanned += 1;
+            check_file_laws(
+                book,
+                law_keys,
+                &rel_str,
+                &text,
+                &mut violations,
+                &mut advisories,
+            );
+        }
+    }
+    (scanned, violations, advisories)
+}
+
+fn scan_project_ratchets(project: &Path, book: &CanonBook, ratchets: &[RatchetSpec]) -> Vec<Value> {
+    let mux = CanonMux;
+    let mut breaches = Vec::new();
+    for (key, file, kind, max, source_file) in ratchets {
         if let Ok(text) = fs::read_to_string(project.join(file)) {
             let count = text.matches(kind.as_str()).count() as i64;
             if book.check(&mux, key, &CanonInput::Count(count)).is_err() {
-                errors.push(format!(
-                    "{file}:1 [ratchet/{kind}] count {count} exceeds ceiling {max} (source: {source_file}) [+{} over]",
-                    count - (*max as i64),
-                ));
+                breaches.push(json!({
+                    "file": file,
+                    "kind": kind,
+                    "count": count,
+                    "max": max,
+                    "over": count - (*max as i64),
+                    "source": source_file,
+                }));
             }
         }
     }
+    breaches
+}
 
+fn execute_shell_gates(
+    project: &Path,
+    store: &EdictStore,
+    otel: &OtelClient,
+    errors: &mut Vec<String>,
+) {
+    let vcs = VcsKind::detect(project);
     let before = vcs.status_snapshot(project);
     for g in store.gates.iter().filter(|g| g.toggle != 0) {
         let g0 = timestamp_ns();
@@ -911,14 +969,66 @@ pub fn run_all_gates(project: &Path, store: &EdictStore, otel: &OtelClient) -> V
             ]),
         );
     }
-
     if vcs != VcsKind::None && before != vcs.status_snapshot(project) {
         errors.push(
             "GATE_MUTATED_WORKTREE: a read-only gate modified files in the working tree"
                 .to_string(),
         );
     }
+}
 
+fn format_law_diag(v: &Value) -> String {
+    format!(
+        "{}:{} [law/{}] {} — {} ({})\n{}",
+        v["file"].as_str().unwrap_or(""),
+        v["line"].as_u64().unwrap_or(0),
+        v["law_id"].as_str().unwrap_or(""),
+        v["title"].as_str().unwrap_or(""),
+        v["spec"].as_str().unwrap_or(""),
+        v["source"].as_str().unwrap_or(""),
+        v["snippet"].as_str().unwrap_or(""),
+    )
+}
+
+pub fn run_all_gates(project: &Path, store: &EdictStore, otel: &OtelClient) -> Verdict {
+    let t0 = timestamp_ns();
+    let missing: Vec<String> = store
+        .gates
+        .iter()
+        .filter(|g| g.toggle != 0 && !command_available(project, &g.cmd[0]))
+        .map(|g| {
+            format!(
+                "GATE_CMD_MISSING [{}]: '{}' not found in PATH or project",
+                g.id, g.cmd[0]
+            )
+        })
+        .collect();
+    if !missing.is_empty() {
+        otel.emit_span("edict.ci", t0, timestamp_ns(), false, json!([]));
+        return Verdict {
+            ok: false,
+            errors: missing,
+            advisories: Vec::new(),
+        };
+    }
+
+    let (book, mut errors, law_keys, ratchets) = store.compile_gate_book();
+    let (_, viols, advs) = scan_project_laws(project, store, &book, &law_keys, None);
+    errors.extend(viols.iter().map(format_law_diag));
+    let advisories: Vec<String> = advs.iter().map(format_law_diag).collect();
+    for b in scan_project_ratchets(project, &book, &ratchets) {
+        errors.push(format!(
+            "{}:1 [ratchet/{}] count {} exceeds ceiling {} (source: {}) [+{} over]",
+            b["file"].as_str().unwrap_or(""),
+            b["kind"].as_str().unwrap_or(""),
+            b["count"].as_i64().unwrap_or(0),
+            b["max"].as_u64().unwrap_or(0),
+            b["source"].as_str().unwrap_or(""),
+            b["over"].as_i64().unwrap_or(0),
+        ));
+    }
+
+    execute_shell_gates(project, store, otel, &mut errors);
     let ok = errors.is_empty();
     otel.emit_span("edict.ci", t0, timestamp_ns(), ok, json!([]));
     for adv in &advisories {
@@ -942,4 +1052,21 @@ pub fn run_all_gates(project: &Path, store: &EdictStore, otel: &OtelClient) -> V
         errors,
         advisories,
     }
+}
+
+pub fn dry_run_store(project: &Path, store: &EdictStore, max_files: usize) -> Value {
+    let (book, compile_errors, law_keys, ratchets) = store.compile_gate_book();
+    let (scanned_files, violations, advisories) =
+        scan_project_laws(project, store, &book, &law_keys, Some(max_files));
+    let ratchet_breaches = scan_project_ratchets(project, &book, &ratchets);
+    json!({
+        "dry_run": true,
+        "staged_to_disk": false,
+        "scanned_files": scanned_files,
+        "compile_errors": compile_errors,
+        "gate_violations": violations,
+        "advisories": advisories,
+        "ratchet_breaches": ratchet_breaches,
+        "would_pass": compile_errors.is_empty() && violations.is_empty() && ratchet_breaches.is_empty(),
+    })
 }

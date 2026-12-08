@@ -215,6 +215,15 @@ pub struct EdictStore {
     pub raw_lines: Vec<(String, usize, Value)>,
 }
 
+enum TypedRow {
+    Law(LawRow),
+    Gate(GateRow),
+    Tool(ToolRow),
+    Upstream(UpstreamRow),
+    Ratchet(RatchetRow),
+    Decision(DecisionRow),
+}
+
 fn safe_shard_path(base_dir: &Path, rel: &str) -> Result<PathBuf, String> {
     let p = Path::new(rel);
     if p.is_absolute()
@@ -312,6 +321,151 @@ fn validate_local_schema(loc: &CanonLocation, schema: &str) -> Result<(), String
     Ok(())
 }
 
+fn parse_law_row(arr: &[Value], toggle: i64, file: &str, loc: &str) -> Result<LawRow, String> {
+    if arr.len() != 9 {
+        return Err(format!("EDICT_SCHEMA_ERROR: {loc} law requires 9 columns"));
+    }
+    let mode = match parse_str(arr, 3, loc)?.as_str() {
+        "gate" => LawMode::Gate,
+        "advisory" => LawMode::Advisory,
+        other => {
+            return Err(format!(
+                "EDICT_SCHEMA_ERROR: {loc}[3] invalid law mode '{other}'"
+            ));
+        }
+    };
+    Ok(LawRow {
+        toggle,
+        id: parse_str(arr, 2, loc)?,
+        mode,
+        include: parse_str(arr, 4, loc)?,
+        exclude: parse_str(arr, 5, loc)?,
+        pattern: parse_str(arr, 6, loc)?,
+        title: parse_str(arr, 7, loc)?,
+        spec: parse_str(arr, 8, loc)?,
+        source_file: file.to_string(),
+    })
+}
+
+fn parse_gate_or_ratchet(
+    arr: &[Value],
+    toggle: i64,
+    kind: &str,
+    file: &str,
+    loc: &str,
+) -> Result<TypedRow, String> {
+    if arr.len() != 5 {
+        return Err(format!(
+            "EDICT_SCHEMA_ERROR: {loc} {kind} requires 5 columns"
+        ));
+    }
+    if kind == "gate" {
+        let timeout_sec = arr[4]
+            .as_u64()
+            .filter(|&t| t >= 1)
+            .ok_or_else(|| format!("EDICT_SCHEMA_ERROR: {loc}[4] timeout must be >= 1"))?;
+        Ok(TypedRow::Gate(GateRow {
+            toggle,
+            id: parse_str(arr, 2, loc)?,
+            cmd: parse_str_vec(arr, 3, loc)?,
+            timeout_sec,
+            source_file: file.to_string(),
+        }))
+    } else {
+        let max = arr[4]
+            .as_u64()
+            .ok_or_else(|| format!("EDICT_SCHEMA_ERROR: {loc}[4] max must be uint"))?;
+        Ok(TypedRow::Ratchet(RatchetRow {
+            toggle,
+            kind: parse_str(arr, 2, loc)?,
+            file: parse_str(arr, 3, loc)?,
+            max,
+            source_file: file.to_string(),
+        }))
+    }
+}
+
+fn parse_tool_or_upstream(
+    arr: &[Value],
+    toggle: i64,
+    kind: &str,
+    file: &str,
+    loc: &str,
+) -> Result<TypedRow, String> {
+    if arr.len() != 6 {
+        return Err(format!(
+            "EDICT_SCHEMA_ERROR: {loc} {kind} requires 6 columns"
+        ));
+    }
+    if kind == "tool" {
+        let params: BTreeMap<String, String> = serde_json::from_value(arr[4].clone())
+            .map_err(|e| format!("EDICT_SCHEMA_ERROR: {loc}[4] params invalid: {e}"))?;
+        Ok(TypedRow::Tool(ToolRow {
+            toggle,
+            name: parse_str(arr, 2, loc)?,
+            description: parse_str(arr, 3, loc)?,
+            params,
+            cmd: parse_str_vec(arr, 5, loc)?,
+            source_file: file.to_string(),
+        }))
+    } else {
+        Ok(TypedRow::Upstream(UpstreamRow {
+            toggle,
+            id: parse_str(arr, 2, loc)?,
+            description: parse_str(arr, 3, loc)?,
+            cmd: parse_str_vec(arr, 4, loc)?,
+            allow: parse_str_vec(arr, 5, loc)?,
+            source_file: file.to_string(),
+        }))
+    }
+}
+
+fn parse_decision_row(
+    arr: &[Value],
+    toggle: i64,
+    file: &str,
+    loc: &str,
+) -> Result<DecisionRow, String> {
+    if arr.len() != 7 {
+        return Err(format!(
+            "EDICT_SCHEMA_ERROR: {loc} decision requires 7 columns"
+        ));
+    }
+    let seq = arr[2]
+        .as_u64()
+        .filter(|&s| s >= 1)
+        .ok_or_else(|| format!("EDICT_SCHEMA_ERROR: {loc}[2] seq must be >= 1"))?;
+    Ok(DecisionRow {
+        toggle,
+        seq,
+        summary: parse_str(arr, 3, loc)?,
+        reason: parse_str(arr, 4, loc)?,
+        tradeoffs: parse_str(arr, 5, loc)?,
+        ts: parse_str(arr, 6, loc)?,
+        source_file: file.to_string(),
+    })
+}
+
+fn parse_typed_row(
+    arr: &[Value],
+    toggle: i64,
+    kind: &str,
+    file: &str,
+    loc: &str,
+) -> Result<TypedRow, String> {
+    match kind {
+        "law" => Ok(TypedRow::Law(parse_law_row(arr, toggle, file, loc)?)),
+        "gate" | "ratchet" => parse_gate_or_ratchet(arr, toggle, kind, file, loc),
+        "tool" | "upstream" => parse_tool_or_upstream(arr, toggle, kind, file, loc),
+        "decision" => Ok(TypedRow::Decision(parse_decision_row(
+            arr, toggle, file, loc,
+        )?)),
+        other => Err(format!(
+            "EDICT_SCHEMA_ERROR: {loc} unknown row kind '{other}'"
+        )),
+    }
+}
+
 impl EdictStore {
     pub fn empty_builtin(root_file: &str) -> Self {
         Self {
@@ -394,123 +548,14 @@ impl EdictStore {
             format!("EDICT_SCHEMA_ERROR: {loc}[0] toggle must be integer (0=off)")
         })?;
         let kind = parse_str(arr, 1, &loc)?;
-
-        match kind.as_str() {
-            "law" => {
-                if arr.len() != 9 {
-                    return Err(format!("EDICT_SCHEMA_ERROR: {loc} law requires 9 columns"));
-                }
-                let mode = match parse_str(arr, 3, &loc)?.as_str() {
-                    "gate" => LawMode::Gate,
-                    "advisory" => LawMode::Advisory,
-                    other => {
-                        return Err(format!(
-                            "EDICT_SCHEMA_ERROR: {loc}[3] invalid law mode '{other}'"
-                        ));
-                    }
-                };
-                self.laws.push(LawRow {
-                    toggle,
-                    id: parse_str(arr, 2, &loc)?,
-                    mode,
-                    include: parse_str(arr, 4, &loc)?,
-                    exclude: parse_str(arr, 5, &loc)?,
-                    pattern: parse_str(arr, 6, &loc)?,
-                    title: parse_str(arr, 7, &loc)?,
-                    spec: parse_str(arr, 8, &loc)?,
-                    source_file: file.to_string(),
-                });
-            }
-            "gate" => {
-                if arr.len() != 5 {
-                    return Err(format!("EDICT_SCHEMA_ERROR: {loc} gate requires 5 columns"));
-                }
-                let timeout_sec = arr[4]
-                    .as_u64()
-                    .filter(|&t| t >= 1)
-                    .ok_or_else(|| format!("EDICT_SCHEMA_ERROR: {loc}[4] timeout must be >= 1"))?;
-                self.gates.push(GateRow {
-                    toggle,
-                    id: parse_str(arr, 2, &loc)?,
-                    cmd: parse_str_vec(arr, 3, &loc)?,
-                    timeout_sec,
-                    source_file: file.to_string(),
-                });
-            }
-            "tool" => {
-                if arr.len() != 6 {
-                    return Err(format!("EDICT_SCHEMA_ERROR: {loc} tool requires 6 columns"));
-                }
-                let params: BTreeMap<String, String> = serde_json::from_value(arr[4].clone())
-                    .map_err(|e| format!("EDICT_SCHEMA_ERROR: {loc}[4] params invalid: {e}"))?;
-                self.tools.push(ToolRow {
-                    toggle,
-                    name: parse_str(arr, 2, &loc)?,
-                    description: parse_str(arr, 3, &loc)?,
-                    params,
-                    cmd: parse_str_vec(arr, 5, &loc)?,
-                    source_file: file.to_string(),
-                });
-            }
-            "upstream" => {
-                if arr.len() != 6 {
-                    return Err(format!(
-                        "EDICT_SCHEMA_ERROR: {loc} upstream requires 6 columns"
-                    ));
-                }
-                self.upstreams.push(UpstreamRow {
-                    toggle,
-                    id: parse_str(arr, 2, &loc)?,
-                    description: parse_str(arr, 3, &loc)?,
-                    cmd: parse_str_vec(arr, 4, &loc)?,
-                    allow: parse_str_vec(arr, 5, &loc)?,
-                    source_file: file.to_string(),
-                });
-            }
-            "ratchet" => {
-                if arr.len() != 5 {
-                    return Err(format!(
-                        "EDICT_SCHEMA_ERROR: {loc} ratchet requires 5 columns"
-                    ));
-                }
-                let max = arr[4]
-                    .as_u64()
-                    .ok_or_else(|| format!("EDICT_SCHEMA_ERROR: {loc}[4] max must be uint"))?;
-                self.ratchets.push(RatchetRow {
-                    toggle,
-                    kind: parse_str(arr, 2, &loc)?,
-                    file: parse_str(arr, 3, &loc)?,
-                    max,
-                    source_file: file.to_string(),
-                });
-            }
-            "decision" => {
-                if arr.len() != 7 {
-                    return Err(format!(
-                        "EDICT_SCHEMA_ERROR: {loc} decision requires 7 columns"
-                    ));
-                }
-                let seq = arr[2]
-                    .as_u64()
-                    .filter(|&s| s >= 1)
-                    .ok_or_else(|| format!("EDICT_SCHEMA_ERROR: {loc}[2] seq must be >= 1"))?;
-                self.decisions.push(DecisionRow {
-                    toggle,
-                    seq,
-                    summary: parse_str(arr, 3, &loc)?,
-                    reason: parse_str(arr, 4, &loc)?,
-                    tradeoffs: parse_str(arr, 5, &loc)?,
-                    ts: parse_str(arr, 6, &loc)?,
-                    source_file: file.to_string(),
-                });
-            }
-            other => {
-                return Err(format!(
-                    "EDICT_SCHEMA_ERROR: {loc} unknown row kind '{other}'"
-                ));
-            }
+        match parse_typed_row(arr, toggle, &kind, file, &loc)? {
+            TypedRow::Law(r) => self.laws.push(r),
+            TypedRow::Gate(r) => self.gates.push(r),
+            TypedRow::Tool(r) => self.tools.push(r),
+            TypedRow::Upstream(r) => self.upstreams.push(r),
+            TypedRow::Ratchet(r) => self.ratchets.push(r),
+            TypedRow::Decision(r) => self.decisions.push(r),
         }
-
         self.raw_lines.push((file.to_string(), line_no, val));
         Ok(())
     }
@@ -639,21 +684,21 @@ pub(crate) fn edict_dirty(project: &Path, canon_target: &Path) -> bool {
         .unwrap_or(false)
 }
 
+fn seed_law(id: &str, inc: &str, exc: &str, pat: &str, title: &str, spec: &str) -> String {
+    json!([0, "law", id, "gate", inc, exc, pat, title, spec]).to_string()
+}
+
 pub(crate) fn detect_preset_seeds(project: &Path) -> (Vec<String>, Vec<String>) {
     let mut signals = Vec::new();
     let mut rows = vec![
-        json!([
-            0,
-            "law",
+        seed_law(
             "sec/no-private-keys",
-            "gate",
             ".*",
             "^$",
             "-----BEGIN [A-Z ]*PRIVATE\x20KEY-----",
             "No committed private keys",
-            "Move secrets to env or vault"
-        ])
-        .to_string(),
+            "Move secrets to env or vault",
+        ),
         json!([
             0,
             "tool",
@@ -666,52 +711,34 @@ pub(crate) fn detect_preset_seeds(project: &Path) -> (Vec<String>, Vec<String>) 
     ];
     if project.join("Cargo.toml").is_file() {
         signals.push("rust".to_string());
-        rows.push(
-            json!([
-                0,
-                "law",
-                "rust/no-\x75nsafe",
-                "gate",
-                "^src/.*\\.rs$",
-                "tests?\\.rs$",
-                "\\b\x75nsafe\\b",
-                "Forbid \x75nsafe Rust",
-                "Confine FFI or use safe abstractions"
-            ])
-            .to_string(),
-        );
+        rows.push(seed_law(
+            "rust/no-\x75nsafe",
+            "^src/.*\\.rs$",
+            "tests?\\.rs$",
+            "\\b\x75nsafe\\b",
+            "Forbid \x75nsafe Rust",
+            "Confine FFI or use safe abstractions",
+        ));
         rows.push(json!([0, "gate", "cargo-test", ["cargo", "test", "--quiet"], 120]).to_string());
     }
     if project.join("package.json").is_file() {
         signals.push("node".to_string());
-        rows.push(
-            json!([
-                0,
-                "law",
-                "sec/no-\x65val",
-                "gate",
-                "\\.(m?js|ts|tsx)$",
-                "node_modules",
-                "\\b\x65val\\s*\\(|new\\s+Function\\s*\\(",
-                "No dynamic JS \x65val",
-                "Use static code paths"
-            ])
-            .to_string(),
-        );
-        rows.push(
-            json!([
-                0,
-                "law",
-                "sec/no-innerhtml",
-                "gate",
-                "\\.(m?js|ts|tsx)$",
-                "node_modules",
-                "\\.inner\x48TML\\s*=",
-                "No inner\x48TML assignment",
-                "Use DOM createElement / textContent"
-            ])
-            .to_string(),
-        );
+        rows.push(seed_law(
+            "sec/no-\x65val",
+            "\\.(m?js|ts|tsx)$",
+            "node_modules",
+            "\\b\x65val\\s*\\(|new\\s+Function\\s*\\(",
+            "No dynamic JS \x65val",
+            "Use static code paths",
+        ));
+        rows.push(seed_law(
+            "sec/no-innerhtml",
+            "\\.(m?js|ts|tsx)$",
+            "node_modules",
+            "\\.inner\x48TML\\s*=",
+            "No inner\x48TML assignment",
+            "Use DOM createElement / textContent",
+        ));
     }
     if project.join("go.mod").is_file() {
         signals.push("go".to_string());
@@ -719,20 +746,14 @@ pub(crate) fn detect_preset_seeds(project: &Path) -> (Vec<String>, Vec<String>) 
     }
     if project.join("pyproject.toml").is_file() {
         signals.push("python".to_string());
-        rows.push(
-            json!([
-                0,
-                "law",
-                "sec/no-py-\x65val",
-                "gate",
-                "\\.py$",
-                "^tests/",
-                "\\b(\x65val|\x65xec)\\s*\\(",
-                "No Python \x65val/\x65xec",
-                "Use safe parsers"
-            ])
-            .to_string(),
-        );
+        rows.push(seed_law(
+            "sec/no-py-\x65val",
+            "\\.py$",
+            "^tests/",
+            "\\b(\x65val|\x65xec)\\s*\\(",
+            "No Python \x65val/\x65xec",
+            "Use safe parsers",
+        ));
     }
     if project.join("Makefile").is_file() {
         signals.push("make".to_string());
@@ -875,6 +896,88 @@ pub(crate) fn stage_disabled_rows(canon_target: &Path, rows: &[String]) -> Resul
     Ok(normalized.len())
 }
 
+fn apply_line_op(line: &str, op: &LineOp) -> Result<Option<String>, String> {
+    let has_cr = line.ends_with('\r');
+    let body = line.strip_suffix('\r').unwrap_or(line);
+    match op {
+        LineOp::Toggle(next) => {
+            let mut u = flip_line_toggle(body, *next)?;
+            if has_cr {
+                u.push('\r');
+            }
+            Ok(Some(u))
+        }
+        LineOp::Replace(new_raw) => {
+            let mut u = new_raw.clone();
+            if has_cr {
+                u.push('\r');
+            }
+            Ok(Some(u))
+        }
+        LineOp::Delete => Ok(None),
+    }
+}
+
+fn patch_file_lines(
+    raw: &str,
+    existed: bool,
+    ops: Option<&BTreeMap<usize, LineOp>>,
+    inserts: Option<&Vec<String>>,
+) -> Result<String, String> {
+    let trailing_nl = raw.ends_with('\n');
+    let mut lines: Vec<String> = raw.split('\n').map(String::from).collect();
+    if trailing_nl && lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    if let Some(ops) = ops {
+        for (&line_no, op) in ops.iter().rev() {
+            if line_no == 0 || line_no > lines.len() {
+                return Err(format!("Line {line_no} out of range"));
+            }
+            match apply_line_op(&lines[line_no - 1], op)? {
+                Some(updated) => lines[line_no - 1] = updated,
+                None => {
+                    lines.remove(line_no - 1);
+                }
+            }
+        }
+    }
+    if let Some(to_append) = inserts {
+        lines.extend(to_append.iter().cloned());
+    }
+    let mut out = lines.join("\n");
+    if trailing_nl || !existed {
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+fn rollback_files(originals: &BTreeMap<PathBuf, Option<String>>) {
+    for (path, orig) in originals {
+        match orig {
+            Some(prev) => {
+                let _ = fs::write(path, prev);
+            }
+            None => {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+}
+
+fn read_canon_source(loc: &CanonLocation, src: &str) -> Result<(PathBuf, bool, String), Value> {
+    let path = loc.dir.join(src);
+    if path.is_file() {
+        let raw = fs::read_to_string(&path)
+            .map_err(|_| json!({"error": format!("Failed to read {src}")}))?;
+        Ok((path, true, raw))
+    } else if !loc.exists && src == loc.root_file {
+        Ok((path, false, "[\"builtin:v0\"]\n".to_string()))
+    } else {
+        Err(json!({"error": format!("Failed to read {src}")}))
+    }
+}
+
 fn write_and_validate(
     project: &Path,
     canon_target: &Path,
@@ -886,73 +989,18 @@ fn write_and_validate(
     let mut targets: Vec<String> = line_ops.keys().chain(inserts.keys()).cloned().collect();
     targets.sort();
     targets.dedup();
-    let (mut originals, mut patched) = (
-        BTreeMap::<PathBuf, Option<String>>::new(),
-        BTreeMap::<PathBuf, String>::new(),
-    );
+    let mut originals = BTreeMap::<PathBuf, Option<String>>::new();
+    let mut patched = BTreeMap::<PathBuf, String>::new();
+
     for src in targets {
-        let path = loc.dir.join(&src);
-        let existed = path.is_file();
-        let raw = if existed {
-            match fs::read_to_string(&path) {
-                Ok(r) => r,
-                Err(_) => return (500, json!({"error": format!("Failed to read {src}")})),
-            }
-        } else if !loc.exists && src == loc.root_file {
-            "[\"builtin:v0\"]\n".to_string()
-        } else {
-            return (500, json!({"error": format!("Failed to read {src}")}));
+        let (path, existed, raw) = match read_canon_source(loc, &src) {
+            Ok(t) => t,
+            Err(err_json) => return (500, err_json),
         };
-        let trailing_nl = raw.ends_with('\n');
-        let mut lines: Vec<String> = raw.split('\n').map(String::from).collect();
-        if trailing_nl && lines.last().is_some_and(String::is_empty) {
-            lines.pop();
-        }
-        if let Some(ops) = line_ops.get(&src) {
-            for (&line_no, op) in ops.iter().rev() {
-                if line_no == 0 || line_no > lines.len() {
-                    return (
-                        400,
-                        json!({"error": format!("Line {line_no} out of range in {src}")}),
-                    );
-                }
-                match op {
-                    LineOp::Toggle(next) => {
-                        let cur = &lines[line_no - 1];
-                        let has_cr = cur.ends_with('\r');
-                        match flip_line_toggle(cur.strip_suffix('\r').unwrap_or(cur), *next) {
-                            Ok(mut u) => {
-                                if has_cr {
-                                    u.push('\r');
-                                }
-                                lines[line_no - 1] = u;
-                            }
-                            Err(msg) => {
-                                return (400, json!({"error": format!("{src}:{line_no}: {msg}")}));
-                            }
-                        }
-                    }
-                    LineOp::Replace(new_raw) => {
-                        let has_cr = lines[line_no - 1].ends_with('\r');
-                        let mut u = new_raw.clone();
-                        if has_cr {
-                            u.push('\r');
-                        }
-                        lines[line_no - 1] = u;
-                    }
-                    LineOp::Delete => {
-                        lines.remove(line_no - 1);
-                    }
-                }
-            }
-        }
-        if let Some(to_append) = inserts.get(&src) {
-            lines.extend(to_append.iter().cloned());
-        }
-        let mut out = lines.join("\n");
-        if trailing_nl || !existed {
-            out.push('\n');
-        }
+        let out = match patch_file_lines(&raw, existed, line_ops.get(&src), inserts.get(&src)) {
+            Ok(s) => s,
+            Err(msg) => return (400, json!({"error": format!("{src}: {msg}")})),
+        };
         originals.insert(path.clone(), existed.then_some(raw));
         patched.insert(path, out);
     }
@@ -964,22 +1012,105 @@ fn write_and_validate(
     }
     loc.exists = loc.root_path().is_file();
     if let Err(e) = EdictStore::load_location(loc) {
-        for (path, orig) in &originals {
-            match orig {
-                Some(prev) => {
-                    let _ = fs::write(path, prev);
-                }
-                None => {
-                    let _ = fs::remove_file(path);
-                }
-            }
-        }
+        rollback_files(&originals);
         return (
             422,
             json!({"error": format!("Schema validation failed (rolled back): {e}")}),
         );
     }
     (200, build_edict_payload(project, canon_target, upstreams))
+}
+
+fn parse_line_mutation(
+    op: &str,
+    src: &str,
+    line: usize,
+    item: &Value,
+) -> Result<LineOp, (u16, Value)> {
+    match op {
+        "toggle" => {
+            let toggle = item.get("toggle").and_then(Value::as_u64).unwrap_or(99);
+            if line < 1 || (toggle != 0 && toggle != 1) {
+                return Err((
+                    400,
+                    json!({"error": format!("Invalid edit coordinates {src}:{line} -> {toggle}")}),
+                ));
+            }
+            Ok(LineOp::Toggle(toggle as u8))
+        }
+        "replace" => {
+            if line <= 1 {
+                return Err((
+                    400,
+                    json!({"error": "Cannot replace header line 1; line must be >= 2"}),
+                ));
+            }
+            let raw = item.get("raw").and_then(Value::as_str).unwrap_or("");
+            EdictStore::validate_row_raw(raw)
+                .map(LineOp::Replace)
+                .map_err(|e| (400, json!({"error": e})))
+        }
+        "delete" => {
+            if line <= 1 {
+                return Err((
+                    400,
+                    json!({"error": "Cannot delete header line 1; line must be >= 2"}),
+                ));
+            }
+            Ok(LineOp::Delete)
+        }
+        other => Err((400, json!({"error": format!("Unknown edit op: '{other}'")}))),
+    }
+}
+
+fn parse_edit_item(
+    item: &Value,
+    default_insert_src: &str,
+    allowed: &[String],
+    line_ops: &mut BTreeMap<String, BTreeMap<usize, LineOp>>,
+    inserts: &mut BTreeMap<String, Vec<String>>,
+) -> Result<(), (u16, Value)> {
+    let op = item.get("op").and_then(Value::as_str).unwrap_or("toggle");
+    let fallback_src = if op == "insert" {
+        default_insert_src
+    } else {
+        ""
+    };
+    let src = item
+        .get("source")
+        .and_then(Value::as_str)
+        .unwrap_or(fallback_src);
+    if !allowed.iter().any(|f| f == src) || src.contains("..") || src.starts_with('/') {
+        return Err((
+            403,
+            json!({"error": format!("Invalid shard source: {src}")}),
+        ));
+    }
+    if op == "insert" {
+        let raw = item.get("raw").and_then(Value::as_str).unwrap_or("");
+        let valid = EdictStore::validate_row_raw(raw).map_err(|e| (400, json!({"error": e})))?;
+        inserts.entry(src.to_string()).or_default().push(valid);
+        return Ok(());
+    }
+    let line = item.get("line").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let mutation = parse_line_mutation(op, src, line, item)?;
+    line_ops
+        .entry(src.to_string())
+        .or_default()
+        .insert(line, mutation);
+    Ok(())
+}
+
+fn load_store_with_fp(loc: &CanonLocation) -> Result<(EdictStore, String), (u16, Value)> {
+    if !loc.exists {
+        return Ok((
+            EdictStore::empty_builtin(&loc.root_file),
+            "uninitialized".to_string(),
+        ));
+    }
+    let store = EdictStore::load_location(loc).map_err(|e| (500, json!({"error": e})))?;
+    let fp = compute_fingerprint(loc, &store).map_err(|e| (500, json!({"error": e})))?;
+    Ok((store, fp))
 }
 
 pub(crate) fn handle_save(
@@ -1004,21 +1135,9 @@ pub(crate) fn handle_save(
     }
 
     let mut loc = CanonLocation::from_path(canon_target);
-    let (store, current_fp) = if !loc.exists {
-        (
-            EdictStore::empty_builtin(&loc.root_file),
-            "uninitialized".to_string(),
-        )
-    } else {
-        let s = match EdictStore::load_location(&loc) {
-            Ok(s) => s,
-            Err(e) => return (500, json!({"error": e})),
-        };
-        let fp = match compute_fingerprint(&loc, &s) {
-            Ok(f) => f,
-            Err(e) => return (500, json!({"error": e})),
-        };
-        (s, fp)
+    let (store, current_fp) = match load_store_with_fp(&loc) {
+        Ok(pair) => pair,
+        Err(err_resp) => return err_resp,
     };
     if current_fp != expected_fp {
         return (
@@ -1028,82 +1147,19 @@ pub(crate) fn handle_save(
     }
 
     let allowed = shard_files(&store);
-    let mut line_ops: BTreeMap<String, BTreeMap<usize, LineOp>> = BTreeMap::new();
-    let mut inserts: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut line_ops = BTreeMap::new();
+    let mut inserts = BTreeMap::new();
     for item in edits {
-        let op = item.get("op").and_then(Value::as_str).unwrap_or("toggle");
-        let src = item
-            .get("source")
-            .and_then(Value::as_str)
-            .unwrap_or(if op == "insert" {
-                store.root_file.as_str()
-            } else {
-                ""
-            });
-        if !allowed.iter().any(|f| f == src) || src.contains("..") || src.starts_with('/') {
-            return (
-                403,
-                json!({"error": format!("Invalid shard source: {src}")}),
-            );
-        }
-        let line = item.get("line").and_then(Value::as_u64).unwrap_or(0) as usize;
-        match op {
-            "toggle" => {
-                let toggle = item.get("toggle").and_then(Value::as_u64).unwrap_or(99);
-                if line < 1 || (toggle != 0 && toggle != 1) {
-                    return (
-                        400,
-                        json!({"error": format!("Invalid edit coordinates {src}:{line} -> {toggle}")}),
-                    );
-                }
-                line_ops
-                    .entry(src.to_string())
-                    .or_default()
-                    .insert(line, LineOp::Toggle(toggle as u8));
-            }
-            "replace" => {
-                if line <= 1 {
-                    return (
-                        400,
-                        json!({"error": "Cannot replace header line 1; line must be >= 2"}),
-                    );
-                }
-                let valid = match EdictStore::validate_row_raw(
-                    item.get("raw").and_then(Value::as_str).unwrap_or(""),
-                ) {
-                    Ok(r) => r,
-                    Err(e) => return (400, json!({"error": e})),
-                };
-                line_ops
-                    .entry(src.to_string())
-                    .or_default()
-                    .insert(line, LineOp::Replace(valid));
-            }
-            "delete" => {
-                if line <= 1 {
-                    return (
-                        400,
-                        json!({"error": "Cannot delete header line 1; line must be >= 2"}),
-                    );
-                }
-                line_ops
-                    .entry(src.to_string())
-                    .or_default()
-                    .insert(line, LineOp::Delete);
-            }
-            "insert" => {
-                let valid = match EdictStore::validate_row_raw(
-                    item.get("raw").and_then(Value::as_str).unwrap_or(""),
-                ) {
-                    Ok(r) => r,
-                    Err(e) => return (400, json!({"error": e})),
-                };
-                inserts.entry(src.to_string()).or_default().push(valid);
-            }
-            other => return (400, json!({"error": format!("Unknown edit op: '{other}'")})),
+        if let Err(err_resp) = parse_edit_item(
+            item,
+            store.root_file.as_str(),
+            &allowed,
+            &mut line_ops,
+            &mut inserts,
+        ) {
+            return err_resp;
         }
     }
-
     write_and_validate(
         project,
         canon_target,

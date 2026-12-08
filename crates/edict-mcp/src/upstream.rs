@@ -1,5 +1,6 @@
 use crate::canon::{EdictStore, UpstreamRow};
-use crate::otel::{OtelClient, timestamp_ns};
+use crate::otel::timestamp_ns;
+use crate::rpc::RpcEnv;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
@@ -166,6 +167,27 @@ pub(crate) fn is_allowed(allow: &[String], name: &str) -> bool {
     })
 }
 
+fn decode_upstream_reply(id: &str, resp: Result<Value, String>) -> (bool, Value) {
+    match resp {
+        Ok(v) if v.get("error").is_some() => (
+            false,
+            json!({ "isError": true, "content": [{ "type": "text", "text": v["error"].to_string() }] }),
+        ),
+        Ok(v) => {
+            let result = v.get("result").cloned().unwrap_or_else(|| json!({}));
+            let is_err = result
+                .get("isError")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            (!is_err, result)
+        }
+        Err(e) => (
+            false,
+            json!({ "isError": true, "content": [{ "type": "text", "text": format!("UPSTREAM_ERROR [{id}]: {e}") }] }),
+        ),
+    }
+}
+
 pub(crate) struct UpstreamPool {
     live: Mutex<BTreeMap<String, Arc<Mutex<LiveUpstream>>>>,
     last_errors: Mutex<BTreeMap<String, String>>,
@@ -277,32 +299,40 @@ impl UpstreamPool {
         out
     }
 
-    pub(crate) fn call_tool(
+    fn find_owners<'a>(
         &self,
         project: &Path,
-        store: &EdictStore,
+        store: &'a EdictStore,
         name: &str,
-        args: &Value,
-        otel: &OtelClient,
-        on_notify: &mut dyn FnMut(&Value),
-    ) -> Option<Value> {
-        self.reconcile(store);
-        let mut owners: Vec<&UpstreamRow> = Vec::new();
-        for row in store
+    ) -> Vec<&'a UpstreamRow> {
+        store
             .upstreams
             .iter()
             .filter(|u| u.toggle != 0 && is_allowed(&u.allow, name))
-        {
-            if let Ok(handle) = self.ensure(project, row)
-                && let Ok(guard) = handle.lock()
-                && guard
-                    .tools
-                    .iter()
-                    .any(|t| t.get("name").and_then(Value::as_str) == Some(name))
-            {
-                owners.push(row);
-            }
-        }
+            .filter(|row| {
+                self.ensure(project, row)
+                    .ok()
+                    .and_then(|h| {
+                        h.lock().ok().map(|g| {
+                            g.tools
+                                .iter()
+                                .any(|t| t.get("name").and_then(Value::as_str) == Some(name))
+                        })
+                    })
+                    .unwrap_or(false)
+            })
+            .collect()
+    }
+
+    pub(crate) fn call_tool(
+        &self,
+        env: &RpcEnv<'_>,
+        name: &str,
+        args: &Value,
+        on_notify: &mut dyn FnMut(&Value),
+    ) -> Option<Value> {
+        self.reconcile(env.store);
+        let owners = self.find_owners(env.project, env.store, name);
         if owners.is_empty() {
             return None;
         }
@@ -315,30 +345,13 @@ impl UpstreamPool {
         let row = owners[0];
         let t0 = timestamp_ns();
         let params = json!({ "name": name, "arguments": args });
-        let mut resp = self.call_once(project, row, &params, on_notify);
+        let mut resp = self.call_once(env.project, row, &params, on_notify);
         if resp.is_err() {
             self.drop_live(&row.id);
-            resp = self.call_once(project, row, &params, on_notify);
+            resp = self.call_once(env.project, row, &params, on_notify);
         }
-        let (ok, payload) = match resp {
-            Ok(v) if v.get("error").is_some() => (
-                false,
-                json!({ "isError": true, "content": [{ "type": "text", "text": v["error"].to_string() }] }),
-            ),
-            Ok(v) => {
-                let result = v.get("result").cloned().unwrap_or_else(|| json!({}));
-                let is_err = result
-                    .get("isError")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                (!is_err, result)
-            }
-            Err(e) => (
-                false,
-                json!({ "isError": true, "content": [{ "type": "text", "text": format!("UPSTREAM_ERROR [{}]: {e}", row.id) }] }),
-            ),
-        };
-        otel.emit_span(
+        let (ok, payload) = decode_upstream_reply(&row.id, resp);
+        env.otel.emit_span(
             &format!("edict.tool.{}.{name}", row.id),
             t0,
             timestamp_ns(),
@@ -348,7 +361,7 @@ impl UpstreamPool {
                 { "key": "tool.name", "value": { "stringValue": name } }
             ]),
         );
-        otel.emit_log(
+        env.otel.emit_log(
             if ok { "INFO" } else { "ERROR" },
             &format!(
                 "mcp upstream/{} {name} -> {}",

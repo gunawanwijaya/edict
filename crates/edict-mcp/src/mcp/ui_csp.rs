@@ -1,1 +1,0 @@
-pub(in crate::mcp) const UI_CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'sha256-Hn0QdPXf4hZQK3LTNB1LSpN+ev9wvThLhjOrqfNovOk='; script-src 'self' 'sha256-SalylwC4rurbWbqzxI8OqDtk6eHOHu0f0DOvF+oUHSA='; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";

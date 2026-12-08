@@ -4,22 +4,26 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Zero-dependency, format-agnostic law & gate mux engine (native + wasm32)"
-
-[lib]
-crate-type = ["rlib", "cdylib"]
+description = "Zero-dependency law, graph & integer-vector validation engine (native FFI + wasm32)"
 
 [[bin]]
 name = "edict"
-path = "src/bin/edict.rs"
+path = "src/main.rs"
 required-features = ["cli"]
 
 [features]
-default  = ["std", "csv", "cli"]
-std      = []
-csv      = []
-cli      = ["std", "csv"]
-async    = []
-wasm-abi = ["std"]
+default = ["std", "csv", "cli"]
+std = []
+csv = []
+cli = ["std", "csv"]
+wasm-abi = ["std", "csv"]
+wasm-host = ["wasm-abi"]
+
+[lib]
+name = "edict"
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+
+[lints]
+workspace = true

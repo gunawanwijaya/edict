@@ -1,13 +1,15 @@
 .DEFAULT_GOAL := help
-.PHONY: help tools ui build check-rust coverage format hooks test-unit test-e2e check-conformance gate mcp mcp-stdio lgtm load clean
+.PHONY: help tools ui build build-release build-ffi format quality hooks test-unit test-e2e check-conformance gate mcp mcp-stdio lgtm load clean
 
 CACHE_DIR   := $(abspath .cache)
 CACHE_BIN   := $(CACHE_DIR)/bin
 CACHE_UI    := $(CACHE_DIR)/ui
 export PATH := $(CACHE_BIN):$(PATH)
 
-BARE_BIN    ?= ./target/release/edict
-BIN         ?= ./target/release/edict-mcp
+FAST_DIR    := ./target/release-fast
+REL_DIR     := ./target/release
+EDICT_BIN   ?= $(FAST_DIR)/edict
+MCP_BIN     ?= $(FAST_DIR)/edict-mcp
 MCP_DIR     := crates/edict-mcp
 PROJECT     ?= .
 OTEL        ?=
@@ -25,8 +27,8 @@ help: ## Show all Make targets and flags
 	@printf "\033[1mTargets (make <target> [FLAG=val]):\033[0m\n"
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
 	@printf "\n\033[1mFlags:\033[0m\n"
-	@printf "  \033[33m%-18s\033[0m \033[90m[%s]\033[0m %s\n" "BARE_BIN" "$(BARE_BIN)" "Path to compiled bare edict binary"
-	@printf "  \033[33m%-18s\033[0m \033[90m[%s]\033[0m %s\n" "BIN" "$(BIN)" "Path to compiled edict-mcp binary"
+	@printf "  \033[33m%-18s\033[0m \033[90m[%s]\033[0m %s\n" "EDICT_BIN" "$(EDICT_BIN)" "Path to compiled bare edict binary"
+	@printf "  \033[33m%-18s\033[0m \033[90m[%s]\033[0m %s\n" "MCP_BIN" "$(MCP_BIN)" "Path to compiled edict-mcp binary"
 	@printf "  \033[33m%-18s\033[0m \033[90m[%s]\033[0m %s\n" "PROJECT" "$(PROJECT)" "Target project directory"
 	@printf "  \033[33m%-18s\033[0m \033[90m[%s]\033[0m %s\n" "OTEL" "$(if $(strip $(OTEL)),$(OTEL),skipped)" "OTLP/HTTP endpoint (empty = skip OTel)"
 	@printf "  \033[33m%-18s\033[0m \033[90m[%s]\033[0m %s\n" "K6_VER" "$(K6_VER)" "Grafana k6 release tag"
@@ -95,30 +97,33 @@ $(CACHE_BIN)/k6:
 
 tools: $(CACHE_BIN)/esbuild $(CACHE_BIN)/biome $(CACHE_BIN)/mcp-conformance $(CACHE_BIN)/k6 ## Warm .cache/bin/* binaries for local dev & CI
 
-ui: $(CACHE_BIN)/esbuild ## Bundle & minify crates/edict-mcp/web/* into ui.min.html
-	@ESBUILD_BIN="$(CACHE_BIN)/esbuild" node ./$(MCP_DIR)/web/bundler.mjs
+ui: $(CACHE_BIN)/esbuild ## Bundle & minify crates/edict-mcp/web/* into .cache/ui/
+	@UI_OUT_DIR="$(CACHE_UI)" ESBUILD_BIN="$(CACHE_BIN)/esbuild" node ./$(MCP_DIR)/web/bundler.mjs
 
-build: ui ## Build both release binaries (edict + edict-mcp)
+build: ui ## Fast local build for dev cycle (inherits release opt-level without LTO/single-cg bottleneck)
+	@cargo build --workspace --profile release-fast
+
+build-release: ui ## Production slim binary build for CI/release (LTO + single codegen unit + strip)
 	@cargo build --workspace --release
 
-check-rust: ui ## Run cargo clippy (-D warnings), workspace tests, and wasm32 ABI check
-	@cargo clippy --workspace --all-targets -- -D warnings
-	@cargo test --workspace
-	@cargo check -p edict --no-default-features --features wasm-abi --target wasm32-unknown-unknown
-
-coverage: ui ## Merge unit + E2E coverage across workspace, enforce >= 90% lines
-	@set -eu; \
-	REPORT="$$(cargo llvm-cov --workspace --summary-only -- --include-ignored)"; \
-	printf '%s\n' "$$REPORT"; \
-	PCT="$$(printf '%s\n' "$$REPORT" | awk '/^TOTAL / { gsub(/%/, "", $$10); print $$10 }')"; \
-	COLOR="$$(awk -v p="$$PCT" 'BEGIN { if (p+0 >= 90) print "brightgreen"; else if (p+0 >= 80) print "yellow"; else print "red" }')"; \
-	sed -i.bak -E "s|\[!\[Coverage\]\(https://img\.shields\.io/badge/coverage-[^)]*\)\]|[![Coverage](https://img.shields.io/badge/coverage-$${PCT}%25-$${COLOR})]|" README.md && rm -f README.md.bak; \
-	printf '[coverage] README.md badge updated -> %s%% (%s)\n' "$$PCT" "$$COLOR"; \
-	awk -v p="$$PCT" 'BEGIN { exit (p+0 >= 90 ? 0 : 1) }'
+build-ffi: ## Build native shared lib + wasm32 artifact (typically run in ci.yml)
+	cargo rustc -p edict --lib --release --features wasm-abi --crate-type cdylib
+	cargo rustc -p edict --lib --release --no-default-features --features wasm-host --target wasm32-unknown-unknown --crate-type cdylib
 
 format: $(CACHE_BIN)/biome ## Format Rust workspace and crates/edict-mcp/web/*
 	@cargo fmt --all
 	@cd $(MCP_DIR)/web && "$(CACHE_BIN)/biome" check --write .
+
+ifeq (quality,$(firstword $(MAKECMDGOALS)))
+  QUALITY_ARGS := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
+  $(eval $(QUALITY_ARGS):;@:)
+endif
+
+quality: ## All-in-one read-only quality gate (make quality [edict|edict-mcp])
+	@if [ -z "$(QUALITY_ARGS)" ] || echo " $(QUALITY_ARGS) " | grep -q " edict-mcp "; then \
+	  $(MAKE) --no-print-directory ui $(CACHE_BIN)/biome; \
+	fi
+	@./examples/quality/check.sh $(QUALITY_ARGS)
 
 hooks: ## Activate versioned .githooks/ (pre-commit + pre-push)
 	@chmod +x .githooks/pre-commit .githooks/pre-push
@@ -128,15 +133,16 @@ hooks: ## Activate versioned .githooks/ (pre-commit + pre-push)
 test-unit: ui ## Run Rust workspace unit tests only
 	@cargo test --workspace
 
-test-e2e: build ## Run POSIX shell E2E test suite (isolated temp repos)
-	@BARE_BIN="$(BARE_BIN)" EDICT_BIN="$(BIN)" sh ./tests/e2e.sh
+test-e2e: ui
+	cargo test -p edict --test main
+	cargo test -p edict-mcp --test main
 
 check-conformance: build $(CACHE_BIN)/mcp-conformance ## Run all 32 MCP conformance scenarios
 	@set -eu; \
 	LOG="$$(mktemp)"; \
 	export EDICT_CONFORMANCE_FIXTURES=1; \
 	export EDICT_MCP_PORT=0; \
-	"$(BIN)" serve --http "$(PROJECT)" >"$$LOG" 2>&1 & \
+	"$(MCP_BIN)" serve --http "$(PROJECT)" >"$$LOG" 2>&1 & \
 	PID=$$!; \
 	trap 'kill $$PID 2>/dev/null || true; rm -f "$$LOG"' EXIT INT TERM; \
 	URL=""; \
@@ -148,14 +154,27 @@ check-conformance: build $(CACHE_BIN)/mcp-conformance ## Run all 32 MCP conforma
 	if [ -z "$$URL" ]; then cat "$$LOG" >&2; exit 1; fi; \
 	"$(CACHE_BIN)/mcp-conformance" server --suite all --url "$${URL}mcp"
 
-gate: build ## Run edict-mcp dogfooding gate against this repository
-	@"$(BIN)" check "$(PROJECT)"
+gate: build ## Fast local dogfooding gate against this repository
+	@"$(MCP_BIN)" check "$(PROJECT)"
 
 mcp: build ## Start HTTP MCP workbench server on 127.0.0.1:4200+
-	@"$(BIN)" serve --http "$(PROJECT)"
+	@set -eu; \
+	[ -x "$(MCP_BIN)" ] || { echo "MCP_BIN not executable: $(MCP_BIN)" >&2; exit 1; }; \
+	FILTER='try (fromjson | select(type == "object"))'; \
+	if command -v jq >/dev/null 2>&1; then \
+	  if printf '%s\n' '{}' | jq -R -u -c "$$FILTER" >/dev/null 2>&1; then \
+	    "$(MCP_BIN)" serve --http "$(PROJECT)" | jq -R -u -c "$$FILTER"; \
+	  elif printf '%s\n' '{}' | jq -R -c "$$FILTER" >/dev/null 2>&1; then \
+	    "$(MCP_BIN)" serve --http "$(PROJECT)" | jq -R -c "$$FILTER"; \
+	  else \
+	    "$(MCP_BIN)" serve --http "$(PROJECT)"; \
+	  fi; \
+	else \
+	  "$(MCP_BIN)" serve --http "$(PROJECT)"; \
+	fi
 
 mcp-stdio: build ## Start stdio JSON-RPC 2.0 MCP server
-	@"$(BIN)" serve "$(PROJECT)"
+	@"$(MCP_BIN)" serve "$(PROJECT)"
 
 lgtm: ## Launch local Grafana LGTM + Pyroscope + Prometheus stack
 	@docker run --rm \
@@ -170,7 +189,7 @@ lgtm: ## Launch local Grafana LGTM + Pyroscope + Prometheus stack
 load: $(CACHE_BIN)/k6 ## Run cached k6 load test against 127.0.0.1:4200 and push metrics to Prometheus :9090
 	@K6_PROMETHEUS_RW_SERVER_URL=http://127.0.0.1:9090/api/v1/write \
 	  K6_PROMETHEUS_RW_TREND_STATS="p(95),avg" \
-	  "$(CACHE_BIN)/k6" run -o experimental-prometheus-rw tests/load.js
+	  "$(CACHE_BIN)/k6" run -o experimental-prometheus-rw $(MCP_DIR)/web/tests/load.k6.js
 
 clean: ## Remove Cargo build artifacts (keeps .cache/bin & .cache/ui; rm -rf .cache to purge)
 	@cargo clean

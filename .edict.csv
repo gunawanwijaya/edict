@@ -1,0 +1,9 @@
+kind,id,on,op,args,edges,ts,decision
+G,loc.max,1,within,1..300,,1735689600,hard 300-line ceiling per source file
+G,unsafe.files,1,within,0..2,,1735689600,"unsafe code strictly isolated to src/unsafe/{abi,ffi}.rs"
+G,fmt.exit,1,equal,0,,1735689600,rustfmt check must pass without mutating files
+G,clippy.exit,1,equal,0,,1735689600,zero clippy warnings under -D warnings
+G,nostd.exit,1,equal,0,,1735689600,core library must compile under no_std + alloc + csv
+G,wasm.exit,1,equal,0,,1735689600,wasm32-unknown-unknown cdylib must compile cleanly
+G,cov.nonzero,1,not.equal,0,,1735689600,coverage report must be non-zero
+G,cov.lines_bps,1,within,9000..10000,requires:cov.nonzero,1735689600,minimum 90.00 percent line coverage

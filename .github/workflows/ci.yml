@@ -18,7 +18,7 @@ env:
 
 jobs:
   gate:
-    name: edict self-test (ui, build, laws, clippy, unit, e2e)
+    name: edict self-test (ui, slim release, wasm/ffi, laws, clippy, unit, e2e)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -42,17 +42,18 @@ jobs:
       - name: Install wasm32 target
         run: rustup target add wasm32-unknown-unknown
 
-      - name: Pack UI assets into crates/edict-mcp/src/mcp
+      - name: Pack UI assets into .cache/ui/
         run: |
           echo "::group::make ui"
           make ui
           echo "::endgroup::"
 
-      - name: Build workspace release binaries & check formatting
+      - name: Build slim production binaries + FFI/WASM artifacts & check formatting
         run: |
-          echo "::group::cargo fmt --check & cargo build --workspace --release"
+          echo "::group::cargo fmt --check, make build-release & make build-ffi"
           cargo fmt --all --check
-          cargo build --workspace --release
+          make build-release
+          make build-ffi
           echo "::endgroup::"
 
       - name: Stage 1 & Stage 2 Self-test (edict + edict-mcp)
@@ -60,7 +61,7 @@ jobs:
           echo "::group::Stage 1 — bare zero-dep edict CSV bootstrap check"
           deps=$(awk '/^\[dependencies\]/{f=1;next} /^\[/{f=0} f && /^[a-zA-Z0-9_-]+[[:space:]]*=/{c++} END{print c+0}' crates/edict/Cargo.toml)
           printf "id,on,op,args\ncore.deps,1,equal,0\n" > target/bare-ci.csv
-          printf "core.deps,%s\n" "$deps" | ./target/release/edict target/bare-ci.csv
+          printf "core.deps,%s\n" "$deps" | cargo run -q -p edict --no-default-features --features csv,cli -- target/bare-ci.csv
           echo "::endgroup::"
 
           echo "::group::Stage 2 — positive gate (laws, clippy, wasm32, unit, e2e)"
@@ -77,14 +78,15 @@ jobs:
 
       - name: Generate SHA-256 checksums
         run: |
-          (cd target/release && sha256sum edict edict-mcp > SHA256SUMS && cat SHA256SUMS)
+          (cd target/release && sha256sum edict-mcp libedict.so > SHA256SUMS && cat SHA256SUMS)
 
-      - name: Upload release binaries & checksums
+      - name: Upload release binaries, WASM & checksums
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: edict-linux-x86_64
           path: |
-            target/release/edict
             target/release/edict-mcp
+            target/release/libedict.so
             target/release/SHA256SUMS
+            target/wasm32-unknown-unknown/release/edict.wasm
           retention-days: 14

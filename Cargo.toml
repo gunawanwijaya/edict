@@ -1,10 +1,11 @@
 [workspace]
-members = ["crates/edict", "crates/edict-mcp"]
-default-members = ["crates/edict", "crates/edict-mcp"]
 resolver = "3"
+default-members = ["crates/edict", "crates/edict-mcp"]
+members = ["crates/edict", "crates/edict-mcp"]
+exclude = ["examples/rust"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/gunawanwijaya/edict"
@@ -18,3 +19,13 @@ strip = true
 [profile.release-wasm]
 inherits = "release"
 panic = "abort"
+
+[profile.release-fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+strip = false
+
+[workspace.lints.clippy]
+too_many_lines = "warn"
+cognitive_complexity = "warn"

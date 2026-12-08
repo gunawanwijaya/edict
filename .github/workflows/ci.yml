@@ -39,8 +39,16 @@ jobs:
             ${{ runner.os }}-cargo-ui-
             ${{ runner.os }}-cargo-
 
-      - name: Install wasm32 target
-        run: rustup target add wasm32-unknown-unknown
+      - name: Install wasm32 target & cargo-llvm-cov
+        run: |
+          rustup target add wasm32-unknown-unknown
+          rustup component add llvm-tools-preview
+          if ! command -v cargo-llvm-cov >/dev/null 2>&1; then
+            mkdir -p ~/.cargo/bin
+            curl -fsSL "https://github.com/taiki-e/cargo-llvm-cov/releases/latest/download/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz" \
+              | tar -xzf - -C ~/.cargo/bin
+          fi
+          cargo llvm-cov --version
 
       - name: Pack UI assets into .cache/ui/
         run: |

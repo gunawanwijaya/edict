@@ -49,7 +49,7 @@ fn derive_pyroscope(otel_ep: Option<&str>) -> Option<String> {
     }
 }
 
-pub(crate) fn post_http(base_url: &str, path: &str, content_type: &str, body: &str) {
+pub fn post_http(base_url: &str, path: &str, content_type: &str, body: &str) {
     let stripped = base_url
         .strip_prefix("http://")
         .or_else(|| base_url.strip_prefix("https://"))

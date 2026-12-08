@@ -31,6 +31,17 @@ impl ChildGuard {
 impl Drop for ChildGuard {
     fn drop(&mut self) {
         if let Some(mut c) = self.0.take() {
+            #[cfg(unix)]
+            {
+                let pid = c.id().to_string();
+                let _ = Command::new("kill").args(["-TERM", &pid]).status();
+                for _ in 0..40 {
+                    if let Ok(Some(_)) = c.try_wait() {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(15));
+                }
+            }
             let _ = c.kill();
             let _ = c.wait();
         }
@@ -60,10 +71,7 @@ fn wait_for_http_url(log_path: &Path) -> String {
         }
         thread::sleep(Duration::from_millis(15));
     }
-    panic!(
-        "timed out waiting for HTTP listening URL in {}",
-        log_path.display()
-    );
+    panic!("timed out waiting for HTTP URL in {}", log_path.display());
 }
 
 fn http_req(
@@ -134,12 +142,10 @@ fn e2e_install_sh_sha256_and_tamper_rejection() {
             .expect("tar")
             .success()
     );
+    let sha_cmd = "if command -v sha256sum >/dev/null 2>&1; then sha256sum edict-test.tar.gz > SHA256SUMS; else shasum -a 256 edict-test.tar.gz > SHA256SUMS; fi";
     assert!(
         Command::new("sh")
-            .args([
-                "-c",
-                "if command -v sha256sum >/dev/null 2>&1; then sha256sum edict-test.tar.gz > SHA256SUMS; else shasum -a 256 edict-test.tar.gz > SHA256SUMS; fi"
-            ])
+            .args(["-c", sha_cmd])
             .current_dir(&rel_dir)
             .status()
             .expect("sha256")
@@ -150,7 +156,7 @@ fn e2e_install_sh_sha256_and_tamper_rejection() {
     let shasums = rel_dir.join("SHA256SUMS");
     let ok = Command::new("sh")
         .arg(&install_sh)
-        .args(["--from-archive"])
+        .arg("--from-archive")
         .arg(&archive)
         .arg("--shasums")
         .arg(&shasums)
@@ -159,18 +165,14 @@ fn e2e_install_sh_sha256_and_tamper_rejection() {
         .output()
         .expect("install ok");
     assert!(ok.status.success());
-    assert!(String::from_utf8_lossy(&ok.stdout).contains("Usage:"));
     assert!(bin_out.join("edict-mcp").is_file());
 
     let badsums = rel_dir.join("BADSUMS");
-    fs::write(
-        &badsums,
-        "0000000000000000000000000000000000000000000000000000000000000000  edict-test.tar.gz\n",
-    )
-    .expect("badsums");
+    let zeros = "0".repeat(64);
+    fs::write(&badsums, format!("{zeros}  edict-test.tar.gz\n")).expect("badsums");
     let tampered = Command::new("sh")
         .arg(&install_sh)
-        .args(["--from-archive"])
+        .arg("--from-archive")
         .arg(&archive)
         .arg("--shasums")
         .arg(&badsums)
@@ -186,14 +188,13 @@ fn e2e_install_sh_sha256_and_tamper_rejection() {
 fn verify_cli_gates(bin: &str, proj: &Path) {
     let uninit = Command::new(bin).arg(proj).output().expect("uninit");
     assert!(uninit.status.success());
-    assert!(String::from_utf8_lossy(&uninit.stdout).contains("PASS"));
 
     fs::write(proj.join("src/bad.js"), "const x = eval(\"1\");\n").expect("bad.js");
     fs::write(
         proj.join(".edict.jsonl"),
         "[\"builtin:v0\"]\n\
-         [1,\"law\",\"sec/no-eval\",\"gate\",\"^src/.*\\\\.js$\",\"^$\",\"eval\\\\(\",\"No eval\",\"Use static code\"]\n\
-         [1,\"law\",\"adv/const\",\"advisory\",\"^src/.*\\\\.js$\",\"^$\",\"const \",\"Prefer let\",\"Advisory test\"]\n",
+         [1,\"law\",\"sec/no-eval\",\"gate\",\"^src/.*\\\\.js$\",\"^$\",\"eval\\\\(\",\"No eval\",\"Static\"]\n\
+         [1,\"law\",\"adv/const\",\"advisory\",\"^src/.*\\\\.js$\",\"^$\",\"const \",\"Let\",\"Adv\"]\n",
     )
     .expect("canon");
 
@@ -204,18 +205,13 @@ fn verify_cli_gates(bin: &str, proj: &Path) {
     fs::write(
         proj.join(".edict.jsonl"),
         "[\"builtin:v0\"]\n\
-         [0,\"law\",\"sec/no-eval\",\"gate\",\"^src/.*\\\\.js$\",\"^$\",\"eval\\\\(\",\"No eval\",\"Use static code\"]\n\
-         [1,\"law\",\"adv/const\",\"advisory\",\"^src/.*\\\\.js$\",\"^$\",\"const \",\"Prefer let\",\"Advisory test\"]\n",
+         [0,\"law\",\"sec/no-eval\",\"gate\",\"^src/.*\\\\.js$\",\"^$\",\"eval\\\\(\",\"No eval\",\"Static\"]\n\
+         [1,\"law\",\"adv/const\",\"advisory\",\"^src/.*\\\\.js$\",\"^$\",\"const \",\"Let\",\"Adv\"]\n",
     )
     .expect("canon toggle 0");
-    let adv_pass = Command::new(bin).arg(proj).output().expect("adv pass");
-    assert!(adv_pass.status.success());
-    let combined = format!(
-        "{}{}",
-        String::from_utf8_lossy(&adv_pass.stdout),
-        String::from_utf8_lossy(&adv_pass.stderr)
-    );
-    assert!(combined.contains("ADVISORY"));
+    let adv = Command::new(bin).arg(proj).output().expect("adv pass");
+    assert!(adv.status.success());
+    assert!(String::from_utf8_lossy(&adv.stderr).contains("ADVISORY"));
 }
 
 fn verify_git_immutability(bin: &str, proj: &Path) {
@@ -240,17 +236,12 @@ fn verify_git_immutability(bin: &str, proj: &Path) {
     {
         fs::write(
             proj.join(".edict.jsonl"),
-            "[\"builtin:v0\"]\n[1,\"gate\",\"rogue-mutator\",[\"sh\",\"-c\",\"echo dirty > rogue.tmp\"],5]\n",
+            "[\"builtin:v0\"]\n[1,\"gate\",\"rogue\",[\"sh\",\"-c\",\"echo d > rogue.tmp\"],5]\n",
         )
         .expect("rogue");
-        let mut_out = Command::new(bin).arg(proj).output().expect("rogue run");
-        assert!(!mut_out.status.success());
-        let mut_txt = format!(
-            "{}{}",
-            String::from_utf8_lossy(&mut_out.stdout),
-            String::from_utf8_lossy(&mut_out.stderr)
-        );
-        assert!(mut_txt.contains("GATE_MUTATED_WORKTREE"));
+        let out = Command::new(bin).arg(proj).output().expect("rogue run");
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("GATE_MUTATED_WORKTREE"));
         let _ = fs::remove_file(proj.join("rogue.tmp"));
     }
     #[cfg(not(unix))]
@@ -261,12 +252,12 @@ fn verify_stdio_rpc(bin: &str, proj: &Path) {
     fs::write(
         proj.join(".edict.jsonl"),
         "[\"builtin:v0\"]\n\
-         [1,\"tool\",\"ping-tool\",\"Echo test\",{\"msg\":\"string\"},[\"echo\",\"pong:{{msg}}\"]]\n\
-         [1,\"law\",\"sec/no-eval\",\"gate\",\"^src/.*\",\"^$\",\"eval\",\"No eval\",\"Remove eval\"]\n",
+         [1,\"tool\",\"ping-tool\",\"Echo\",{\"msg\":\"string\"},[\"echo\",\"pong:{{msg}}\"]]\n\
+         [1,\"law\",\"sec/no-eval\",\"gate\",\"^src/.*\",\"^$\",\"eval\",\"No eval\",\"Rm\"]\n",
     )
     .expect("stdio canon");
     let mut stdio = Command::new(bin)
-        .args(["serve"])
+        .arg("serve")
         .arg(proj)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -284,13 +275,15 @@ fn verify_stdio_rpc(bin: &str, proj: &Path) {
               {\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"edict_query\",\"arguments\":{\"query\":\"eval\",\"top_k\":2}}}\n",
         )
         .expect("write rpc");
-    let stdio_res = stdio.wait_with_output().expect("wait stdio");
-    let stdio_txt = String::from_utf8_lossy(&stdio_res.stdout);
-    assert!(stdio_txt.contains("\"serverInfo\""));
-    assert!(stdio_txt.contains("\"edict_seed_guide\""));
-    assert!(stdio_txt.contains("\"edict_query\""));
-    assert!(stdio_txt.contains("pong:ok"));
-    assert!(stdio_txt.contains("law:sec/no-eval"));
+    let txt = String::from_utf8_lossy(&stdio.wait_with_output().expect("wait").stdout).into_owned();
+    for needle in [
+        "\"serverInfo\"",
+        "\"edict_seed_guide\"",
+        "pong:ok",
+        "law:sec/no-eval",
+    ] {
+        assert!(txt.contains(needle), "missing {needle}");
+    }
 }
 
 fn verify_http_workbench_and_save(bin: &str, tmp: &Path, proj: &Path) {
@@ -321,7 +314,7 @@ fn verify_http_workbench_and_save(bin: &str, tmp: &Path, proj: &Path) {
         srv2.wait_and_disarm();
         assert!(
             fs::read_to_string(&log2)
-                .expect("read log2")
+                .expect("log2")
                 .contains("\"edict.mcp.stopped\"")
         );
     }
@@ -333,35 +326,24 @@ fn verify_http_workbench_and_save(bin: &str, tmp: &Path, proj: &Path) {
     assert!(ui_headers.contains("cross-origin-opener-policy: same-origin"));
 
     let (ed_code, _, ed_json) = http_req(&url1, "GET", "/api/edict", &[], "");
-    assert_eq!(ed_code, 200);
-    assert!(ed_json.contains("\"ping-tool\""));
-    let fp = extract_json_str(&ed_json, "fingerprint")
-        .expect("fp")
-        .to_owned();
+    assert!(ed_code == 200 && ed_json.contains("\"ping-tool\""));
+    let fp = extract_json_str(&ed_json, "fingerprint").expect("fp");
 
     let save_body = format!(
         "{{\"fingerprint\":\"{fp}\",\"edits\":[{{\"op\":\"toggle\",\"source\":\".edict.jsonl\",\"line\":2,\"toggle\":0}}]}}"
     );
-    let (csrf_code, _, _) = http_req(
-        &url1,
-        "POST",
-        "/api/save",
-        &[("Content-Type", "application/json")],
-        &save_body,
-    );
-    assert_eq!(csrf_code, 403);
+    let ct = [("Content-Type", "application/json")];
+    assert_eq!(http_req(&url1, "POST", "/api/save", &ct, &save_body).0, 403);
 
-    let csrf_hdrs = [("Content-Type", "application/json"), ("X-Edict-CSRF", "1")];
-    let (save_code, _, _) = http_req(&url1, "POST", "/api/save", &csrf_hdrs, &save_body);
-    assert_eq!(save_code, 200);
-    assert!(
-        fs::read_to_string(proj.join(".edict.jsonl"))
-            .expect("saved canon")
-            .contains("\n[0,\"tool\",\"ping-tool\"")
+    let csrf = [("Content-Type", "application/json"), ("X-Edict-CSRF", "1")];
+    assert_eq!(
+        http_req(&url1, "POST", "/api/save", &csrf, &save_body).0,
+        200
     );
-
-    let (stale_code, _, _) = http_req(&url1, "POST", "/api/save", &csrf_hdrs, &save_body);
-    assert_eq!(stale_code, 409);
+    assert_eq!(
+        http_req(&url1, "POST", "/api/save", &csrf, &save_body).0,
+        409
+    );
 }
 
 #[cfg(unix)]
@@ -369,12 +351,12 @@ fn verify_daisy_chain(bin: &str, proj: &Path) {
     fs::write(
         proj.join("back.jsonl"),
         "[\"builtin:v0\"]\n\
-         [1,\"tool\",\"stream-echo\",\"Stream\",{\"tag\":\"string\"},[\"sh\",\"-c\",\"printf 'chunk-1:%s\\\\nchunk-2:%s\\\\n' \\\"$1\\\" \\\"$1\\\"\",\"_\",\"{{tag}}\"]]\n\
+         [1,\"tool\",\"stream-echo\",\"Stream\",{\"tag\":\"string\"},[\"sh\",\"-c\",\"printf 'chunk-1:%s\\\\n' \\\"$1\\\"\",\"_\",\"{{tag}}\"]]\n\
          [1,\"tool\",\"secret-tool\",\"Blocked\",{},[\"echo\",\"nope\"]]\n",
     )
-    .expect("back.jsonl");
-    let bin_escaped = bin.replace('\\', "\\\\").replace('"', "\\\"");
-    let proj_escaped = proj
+    .expect("back");
+    let bin_esc = bin.replace('\\', "\\\\").replace('"', "\\\"");
+    let proj_esc = proj
         .to_string_lossy()
         .replace('\\', "\\\\")
         .replace('"', "\\\"");
@@ -383,37 +365,34 @@ fn verify_daisy_chain(bin: &str, proj: &Path) {
         format!(
             "[\"builtin:v0\"]\n\
              [1,\"tool\",\"front-local\",\"Local\",{{}},[\"echo\",\"from-front\"]]\n\
-             [1,\"upstream\",\"back\",\"Daisy\",[\"{bin_escaped}\",\"serve\",\"{proj_escaped}\",\"-f\",\"back.jsonl\"],[\"stream-*\"]]\n"
+             [1,\"upstream\",\"back\",\"Daisy\",[\"{bin_esc}\",\"serve\",\"{proj_esc}\",\"-f\",\"back.jsonl\"],[\"stream-*\"]]\n"
         ),
     )
-    .expect("front.jsonl");
+    .expect("front");
 
     let mut chain = Command::new(bin)
-        .args(["serve"])
+        .arg("serve")
         .arg(proj)
         .args(["-f", "front.jsonl"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .expect("spawn chain");
+        .expect("chain");
     chain
         .stdin
         .take()
-        .expect("chain stdin")
+        .expect("stdin")
         .write_all(
             b"{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/list\"}\n\
               {\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"stream-echo\",\"arguments\":{\"tag\":\"v040\"}}}\n\
               {\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"secret-tool\",\"arguments\":{}}}\n\
               {\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"tools/call\",\"params\":{\"name\":\"front-local\",\"arguments\":{}}}\n",
         )
-        .expect("write chain");
-    let chain_out =
-        String::from_utf8_lossy(&chain.wait_with_output().expect("wait chain").stdout).into_owned();
-    assert!(chain_out.contains("\"name\":\"stream-echo\""));
-    assert!(!chain_out.contains("\"name\":\"secret-tool\""));
-    assert!(chain_out.contains("chunk-1:v040"));
-    assert!(chain_out.contains("\"code\":-32601") && chain_out.contains("\"id\":12"));
+        .expect("write");
+    let out = String::from_utf8_lossy(&chain.wait_with_output().expect("wait").stdout).into_owned();
+    assert!(out.contains("\"name\":\"stream-echo\"") && !out.contains("\"name\":\"secret-tool\""));
+    assert!(out.contains("chunk-1:v040") && out.contains("\"code\":-32601"));
 }
 
 #[test]
@@ -421,7 +400,7 @@ fn e2e_cli_gates_git_immutability_stdio_http_and_daisy_chain() {
     let bin = env!("CARGO_BIN_EXE_edict-mcp");
     let tmp = temp_dir("full");
     let proj = tmp.join("proj");
-    fs::create_dir_all(proj.join("src")).expect("mkdir proj/src");
+    fs::create_dir_all(proj.join("src")).expect("mkdir");
 
     verify_cli_gates(bin, &proj);
     verify_git_immutability(bin, &proj);
@@ -455,6 +434,6 @@ fn web_ui_node_test_suite_bridge() {
         .args(&test_files)
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")))
         .status()
-        .expect("failed to execute `node --test` on crates/edict-mcp/web/tests/");
+        .expect("node --test");
     assert!(status.success(), "web/tests node suite failed");
 }

@@ -158,7 +158,7 @@ impl LiveUpstream {
     }
 }
 
-pub(crate) fn is_allowed(allow: &[String], name: &str) -> bool {
+pub fn is_allowed(allow: &[String], name: &str) -> bool {
     allow.iter().any(|p| {
         p == "*"
             || p == name
@@ -188,7 +188,7 @@ fn decode_upstream_reply(id: &str, resp: Result<Value, String>) -> (bool, Value)
     }
 }
 
-pub(crate) struct UpstreamPool {
+pub struct UpstreamPool {
     live: Mutex<BTreeMap<String, Arc<Mutex<LiveUpstream>>>>,
     last_errors: Mutex<BTreeMap<String, String>>,
     next_id: AtomicU64,
@@ -205,7 +205,7 @@ impl Default for UpstreamPool {
 }
 
 impl UpstreamPool {
-    pub(crate) fn reconcile(&self, store: &EdictStore) {
+    pub fn reconcile(&self, store: &EdictStore) {
         let Ok(mut map) = self.live.lock() else {
             return;
         };
@@ -216,13 +216,13 @@ impl UpstreamPool {
         });
     }
 
-    pub(crate) fn shutdown(&self) {
+    pub fn shutdown(&self) {
         if let Ok(mut map) = self.live.lock() {
             map.clear();
         }
     }
 
-    pub(crate) fn status_report(&self, store: &EdictStore) -> BTreeMap<String, Value> {
+    pub fn status_report(&self, store: &EdictStore) -> BTreeMap<String, Value> {
         let mut out = BTreeMap::new();
         let live = self.live.lock().ok();
         let errs = self.last_errors.lock().ok();
@@ -278,7 +278,7 @@ impl UpstreamPool {
         }
     }
 
-    pub(crate) fn list_tools(&self, project: &Path, store: &EdictStore) -> Vec<Value> {
+    pub fn list_tools(&self, project: &Path, store: &EdictStore) -> Vec<Value> {
         self.reconcile(store);
         let mut out = Vec::new();
         for row in store.upstreams.iter().filter(|u| u.toggle != 0) {
@@ -324,7 +324,7 @@ impl UpstreamPool {
             .collect()
     }
 
-    pub(crate) fn call_tool(
+    pub fn call_tool(
         &self,
         env: &RpcEnv<'_>,
         name: &str,

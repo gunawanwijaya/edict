@@ -7,36 +7,38 @@ use std::time::Duration;
 const PNG_1X1_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
 const WAV_MIN_B64: &str = "UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=";
 
-pub(crate) fn fixtures_enabled(project: &Path) -> bool {
+pub fn fixtures_enabled(project: &Path) -> bool {
     std::env::var("EDICT_CONFORMANCE_FIXTURES").is_ok_and(|v| v == "1")
         || project.join(".edict/.fixtures").exists()
 }
 
-pub(crate) trait ConformanceExtension {
+fn tool_def(name: &str, desc: &str, schema: &Value) -> Value {
+    json!({ "name": name, "description": desc, "inputSchema": schema })
+}
+
+fn text_content(msg: &str) -> Value {
+    json!({ "content": [{ "type": "text", "text": msg }] })
+}
+
+pub trait ConformanceExtension {
     fn extra_resources(&self) -> Vec<Value> {
         Vec::new()
     }
-
     fn extra_resource_templates(&self) -> Vec<Value> {
         Vec::new()
     }
-
     fn read_extra_resource(&self, _uri: &str) -> Option<Value> {
         None
     }
-
     fn extra_prompts(&self) -> Vec<Value> {
         Vec::new()
     }
-
     fn get_extra_prompt(&self, _name: &str, _args: &Value) -> Option<Value> {
         None
     }
-
     fn extra_tools(&self) -> Vec<Value> {
         Vec::new()
     }
-
     fn call_extra_tool(
         &self,
         name: &str,
@@ -46,7 +48,7 @@ pub(crate) trait ConformanceExtension {
     ) -> Option<Value>;
 }
 
-pub(crate) struct LiveMcp;
+pub struct LiveMcp;
 impl ConformanceExtension for LiveMcp {
     fn call_extra_tool(
         &self,
@@ -59,7 +61,7 @@ impl ConformanceExtension for LiveMcp {
     }
 }
 
-pub(crate) struct ConformantMcp;
+pub struct ConformantMcp;
 
 impl ConformantMcp {
     fn elicit(call_client: ClientCaller<'_>, message: &str, schema: Value) -> Value {
@@ -67,9 +69,7 @@ impl ConformantMcp {
             "elicitation/create",
             json!({ "message": message, "requestedSchema": schema }),
         ) {
-            Ok(v) => {
-                json!({ "content": [{ "type": "text", "text": format!("Elicitation completed: {}", v["result"]) }] })
-            }
+            Ok(v) => text_content(&format!("Elicitation completed: {}", v["result"])),
             Err(e) => json!({ "isError": true, "content": [{ "type": "text", "text": e }] }),
         }
     }
@@ -153,7 +153,7 @@ impl ConformantMcp {
                         "params": { "level": "info", "logger": "conformance", "data": msg }
                     }));
                 }
-                Some(json!({ "content": [{ "type": "text", "text": "Logging tool finished" }] }))
+                Some(text_content("Logging tool finished"))
             }
             "test_tool_with_progress" => {
                 if let Some(tok) = params.pointer("/_meta/progressToken") {
@@ -168,7 +168,7 @@ impl ConformantMcp {
                         }));
                     }
                 }
-                Some(json!({ "content": [{ "type": "text", "text": "Progress tool finished" }] }))
+                Some(text_content("Progress tool finished"))
             }
             "test_sampling" => {
                 let prompt = args.get("prompt").and_then(Value::as_str).unwrap_or("");
@@ -182,7 +182,7 @@ impl ConformantMcp {
                             .pointer("/result/content/text")
                             .and_then(Value::as_str)
                             .unwrap_or("ok");
-                        json!({ "content": [{ "type": "text", "text": format!("LLM response: {txt}") }] })
+                        text_content(&format!("LLM response: {txt}"))
                     }
                     Err(e) => {
                         json!({ "isError": true, "content": [{ "type": "text", "text": e }] })
@@ -288,32 +288,49 @@ impl ConformanceExtension for ConformantMcp {
     }
 
     fn extra_tools(&self) -> Vec<Value> {
-        let empty = json!({ "type": "object", "properties": {} });
+        let e = json!({ "type": "object", "properties": {} });
+        let req_str = |k: &str| json!({ "type": "object", "properties": { k: { "type": "string" } }, "required": [k] });
         vec![
-            json!({ "name": "test_simple_text", "description": "Simple text fixture", "inputSchema": empty }),
-            json!({ "name": "test_image_content", "description": "Image content fixture", "inputSchema": empty }),
-            json!({ "name": "test_audio_content", "description": "Audio content fixture", "inputSchema": empty }),
-            json!({ "name": "test_embedded_resource", "description": "Embedded resource fixture", "inputSchema": empty }),
-            json!({ "name": "test_multiple_content_types", "description": "Mixed content fixture", "inputSchema": empty }),
-            json!({ "name": "test_tool_with_logging", "description": "Logging stream fixture", "inputSchema": empty }),
-            json!({ "name": "test_error_handling", "description": "Error reporting fixture", "inputSchema": empty }),
-            json!({ "name": "test_tool_with_progress", "description": "Progress stream fixture", "inputSchema": empty }),
-            json!({ "name": "test_reconnection", "description": "SSE disconnect/resume fixture", "inputSchema": empty }),
-            json!({ "name": "test_sampling", "description": "Client LLM sampling fixture", "inputSchema": { "type": "object", "properties": { "prompt": { "type": "string" } }, "required": ["prompt"] } }),
-            json!({ "name": "test_elicitation", "description": "Client elicitation fixture", "inputSchema": { "type": "object", "properties": { "message": { "type": "string" } }, "required": ["message"] } }),
-            json!({ "name": "test_elicitation_sep1034_defaults", "description": "SEP-1034 defaults fixture", "inputSchema": empty }),
-            json!({ "name": "test_elicitation_sep1330_enums", "description": "SEP-1330 enums fixture", "inputSchema": empty }),
-            json!({
-                "name": "json_schema_2020_12_tool",
-                "description": "Tool with JSON Schema 2020-12 features",
-                "inputSchema": {
+            tool_def("test_simple_text", "Simple text fixture", &e),
+            tool_def("test_image_content", "Image content fixture", &e),
+            tool_def("test_audio_content", "Audio content fixture", &e),
+            tool_def("test_embedded_resource", "Embedded resource fixture", &e),
+            tool_def("test_multiple_content_types", "Mixed content fixture", &e),
+            tool_def("test_tool_with_logging", "Logging stream fixture", &e),
+            tool_def("test_error_handling", "Error reporting fixture", &e),
+            tool_def("test_tool_with_progress", "Progress stream fixture", &e),
+            tool_def("test_reconnection", "SSE disconnect/resume fixture", &e),
+            tool_def(
+                "test_sampling",
+                "Client LLM sampling fixture",
+                &req_str("prompt"),
+            ),
+            tool_def(
+                "test_elicitation",
+                "Client elicitation fixture",
+                &req_str("message"),
+            ),
+            tool_def(
+                "test_elicitation_sep1034_defaults",
+                "SEP-1034 defaults fixture",
+                &e,
+            ),
+            tool_def(
+                "test_elicitation_sep1330_enums",
+                "SEP-1330 enums fixture",
+                &e,
+            ),
+            tool_def(
+                "json_schema_2020_12_tool",
+                "Tool with JSON Schema 2020-12 features",
+                &json!({
                     "$schema": "https://json-schema.org/draft/2020-12/schema",
                     "type": "object",
                     "$defs": { "address": { "type": "object", "properties": { "street": { "type": "string" }, "city": { "type": "string" } } } },
                     "properties": { "name": { "type": "string" }, "address": { "$ref": "#/$defs/address" } },
                     "additionalProperties": false
-                }
-            }),
+                }),
+            ),
         ]
     }
 
@@ -325,18 +342,18 @@ impl ConformanceExtension for ConformantMcp {
         call_client: ClientCaller<'_>,
     ) -> Option<Value> {
         match name {
-            "test_simple_text" | "json_schema_2020_12_tool" => Some(
-                json!({ "content": [{ "type": "text", "text": "This is a simple text response for testing." }] }),
-            ),
+            "test_simple_text" | "json_schema_2020_12_tool" => {
+                Some(text_content("This is a simple text response for testing."))
+            }
             "test_image_content" => Some(
                 json!({ "content": [{ "type": "image", "data": PNG_1X1_B64, "mimeType": "image/png" }] }),
             ),
             "test_audio_content" => Some(
                 json!({ "content": [{ "type": "audio", "data": WAV_MIN_B64, "mimeType": "audio/wav" }] }),
             ),
-            "test_embedded_resource" => Some(
-                json!({ "content": [{ "type": "resource", "resource": { "uri": "test://embedded-resource", "mimeType": "text/plain", "text": "This is an embedded resource content." } }] }),
-            ),
+            "test_embedded_resource" => Some(json!({
+                "content": [{ "type": "resource", "resource": { "uri": "test://embedded-resource", "mimeType": "text/plain", "text": "This is an embedded resource content." } }]
+            })),
             "test_multiple_content_types" => Some(json!({
                 "content": [
                     { "type": "text", "text": "Multiple content types test:" },
@@ -344,18 +361,17 @@ impl ConformanceExtension for ConformantMcp {
                     { "type": "resource", "resource": { "uri": "test://mixed-content-resource", "mimeType": "application/json", "text": "{\"test\":\"data\",\"value\":123}" } }
                 ]
             })),
-            "test_error_handling" => Some(
-                json!({ "isError": true, "content": [{ "type": "text", "text": "This tool intentionally returns an error for testing" }] }),
-            ),
-            "test_reconnection" => Some(
-                json!({ "content": [{ "type": "text", "text": "Reconnection test completed successfully" }] }),
-            ),
+            "test_error_handling" => Some(json!({
+                "isError": true,
+                "content": [{ "type": "text", "text": "This tool intentionally returns an error for testing" }]
+            })),
+            "test_reconnection" => Some(text_content("Reconnection test completed successfully")),
             _ => Self::call_stream_or_client_tool(name, params, on_notify, call_client),
         }
     }
 }
 
-pub(crate) fn select_conformance(project: &Path) -> Box<dyn ConformanceExtension> {
+pub fn select_conformance(project: &Path) -> Box<dyn ConformanceExtension> {
     if fixtures_enabled(project) {
         Box::new(ConformantMcp)
     } else {

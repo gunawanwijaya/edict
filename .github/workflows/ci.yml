@@ -176,8 +176,7 @@ jobs:
 
       - name: Pack UI & enforce .exert-mcp-web.jsonl laws
         run: |
-          make ui
-          make ensure-biome
+          make ui "$GITHUB_WORKSPACE/.cache/bin/biome"
           "$GITHUB_WORKSPACE/.cache/bin/biome" check --config-path "$GITHUB_WORKSPACE/crates/exert-mcp/web/biome.json" "$GITHUB_WORKSPACE/crates/exert-mcp/web"
           cargo run -q -p exert-mcp -- check .exert-mcp-web.jsonl --ci
 

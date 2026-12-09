@@ -26,7 +26,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Verify latest GitHub Actions, cached tools & Cargo deps
+      - name: Check latest GitHub Actions, cached tools & Cargo dependencies
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -65,7 +65,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Cache Cargo & target
+      - name: Cache Cargo, cov & target
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -73,10 +73,11 @@ jobs:
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
+            .cache/cov/exert/
             target/
-          key: ${{ runner.os }}-exert-${{ hashFiles('**/Cargo.lock', 'Makefile', 'crates/exert/**') }}
+          key: ${{ runner.os }}-exert-fast-${{ hashFiles('**/Cargo.lock', 'Makefile', 'crates/exert/**') }}
           restore-keys: |
-            ${{ runner.os }}-exert-
+            ${{ runner.os }}-exert-fast-
             ${{ runner.os }}-cargo-
 
       - name: Install wasm32 target & pinned cargo-llvm-cov
@@ -85,26 +86,18 @@ jobs:
           rustup component add llvm-tools-preview
           make ensure-llvm-cov
 
-      - name: Stage 1 — zero-dep bootstrap & quality gate (.exert.csv)
+      - name: Stage 1 — zero-dep bootstrap & quality gate (.exert.csv, release-fast)
         run: |
           mkdir -p target
+          cargo build --profile release-fast -p exert --no-default-features --features csv,cli
           deps=$(awk '/^\[dependencies\]/{f=1;next} /^\[/{f=0} f && /^[a-zA-Z0-9_-]+[[:space:]]*=/{c++} END{print c+0}' crates/exert/Cargo.toml)
           printf "id,on,op,args\ncore.deps,1,equal,0\n" > target/bare-ci.csv
-          printf "core.deps,%s\n" "$deps" | cargo run -q -p exert --no-default-features --features csv,cli -- target/bare-ci.csv
-          make quality exert
-          make build-ffi
+          printf "core.deps,%s\n" "$deps" | ./target/release-fast/exert target/bare-ci.csv
+          EXERT_KEEP_COV_TARGET=1 EXERT_BIN=./target/release-fast/exert make quality exert
+          make build-ffi-fast
 
-      - name: Upload FFI & WASM artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: exert-core-linux-x86_64
-          path: |
-            target/release/libexert.so
-            target/wasm32-unknown-unknown/release/exert.wasm
-          retention-days: 14
-
-  exert-mcp:
-    name: exert-mcp (.exert-mcp.jsonl — server, gates, 32/32 conformance)
+  exert-mcp-lint:
+    name: exert-mcp (fmt, clippy, laws & fail-closed)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -114,15 +107,51 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            .cache/bin/
+            .cache/ui/
+            target/
+          key: ${{ runner.os }}-exert-mcp-lint-${{ hashFiles('**/Cargo.lock', 'Makefile', 'crates/exert-mcp/**') }}
+          restore-keys: |
+            ${{ runner.os }}-exert-mcp-lint-
+            ${{ runner.os }}-cargo-
+
+      - name: Run rustfmt, Biome, Clippy & fail-closed canon check
+        run: |
+          make ui "$GITHUB_WORKSPACE/.cache/bin/biome"
+          cargo fmt -p exert-mcp -- --check
+          "$GITHUB_WORKSPACE/.cache/bin/biome" check --config-path "$GITHUB_WORKSPACE/crates/exert-mcp/web/biome.json" "$GITHUB_WORKSPACE/crates/exert-mcp/web"
+          cargo clippy -p exert-mcp --all-targets --all-features -- -D warnings
+          cargo build --profile release-fast -p exert-mcp
+          if ./target/release-fast/exert-mcp check --ci -f nonexistent.jsonl; then
+            echo "ERROR: expected non-zero exit on missing canon file" >&2
+            exit 1
+          fi
+
+  exert-mcp-cov:
+    name: exert-mcp (.exert-mcp.jsonl — tests, laws, ratchets & llvm-cov)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache Cargo, UI & llvm-cov target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
             ~/.cargo/bin/
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-            .cache/
-            target/
-          key: ${{ runner.os }}-exert-mcp-${{ hashFiles('**/Cargo.lock', 'Makefile', 'crates/exert-mcp/**') }}
+            .cache/bin/
+            .cache/ui/
+            .cache/cov/exert-mcp/
+            target/release-fast/
+          key: ${{ runner.os }}-exert-mcp-cov-${{ hashFiles('**/Cargo.lock', 'Makefile', 'crates/exert-mcp/**') }}
           restore-keys: |
-            ${{ runner.os }}-exert-mcp-
+            ${{ runner.os }}-exert-mcp-cov-
             ${{ runner.os }}-cargo-
 
       - name: Install pinned cargo-llvm-cov
@@ -130,29 +159,43 @@ jobs:
           rustup component add llvm-tools-preview
           make ensure-llvm-cov
 
-      - name: Pack UI, build release & run quality + 32/32 conformance
+      - name: Run coverage & enforce .exert-mcp.jsonl gates
         run: |
           make ui
-          make build-release
-          make quality exert-mcp
-          make check-conformance
+          cargo build --profile release-fast -p exert-mcp
+          EXERT_KEEP_COV_TARGET=1 \
+          EXERT_SKIP_LINT_IN_COV=1 \
+          EXERT_SKIP_CDP_IN_COV=1 \
+          MCP_BIN=./target/release-fast/exert-mcp \
+            ./examples/quality/check.sh exert-mcp
 
-      - name: Negative fail-closed check & SHA-256
-        run: |
-          if ./target/release/exert-mcp check --ci -f nonexistent.jsonl; then
-            echo "ERROR: expected non-zero exit on missing canon file" >&2
-            exit 1
-          fi
-          (cd target/release && sha256sum exert-mcp > SHA256SUMS && cat SHA256SUMS)
+  exert-mcp-conformance:
+    name: exert-mcp (32/32 MCP conformance)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Upload exert-mcp binary & checksums
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Cache Cargo, UI, npm conformance & target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          name: exert-mcp-linux-x86_64
           path: |
-            target/release/exert-mcp
-            target/release/SHA256SUMS
-          retention-days: 14
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            .cache/bin/
+            .cache/npm/
+            .cache/ui/
+            target/
+          key: ${{ runner.os }}-exert-mcp-conf-${{ hashFiles('**/Cargo.lock', 'Makefile', 'crates/exert-mcp/**') }}
+          restore-keys: |
+            ${{ runner.os }}-exert-mcp-conf-
+            ${{ runner.os }}-exert-mcp-lint-
+            ${{ runner.os }}-cargo-
+
+      - name: Build release-fast & run 32/32 MCP conformance
+        run: |
+          make check-conformance
 
   exert-mcp-web:
     name: exert-mcp-web (.exert-mcp-web.jsonl — UI laws, Biome, Node & CDP)
@@ -167,21 +210,23 @@ jobs:
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-            .cache/
+            .cache/bin/
+            .cache/ui/
             target/
-          key: ${{ runner.os }}-exert-mcp-web-${{ hashFiles('**/Cargo.lock', 'Makefile', 'crates/exert-mcp/web/**') }}
+          key: ${{ runner.os }}-exert-mcp-web-fast-${{ hashFiles('**/Cargo.lock', 'Makefile', 'crates/exert-mcp/web/**') }}
           restore-keys: |
-            ${{ runner.os }}-exert-mcp-web-
+            ${{ runner.os }}-exert-mcp-web-fast-
             ${{ runner.os }}-cargo-
 
-      - name: Pack UI & enforce .exert-mcp-web.jsonl laws
+      - name: Pack UI, build release-fast & enforce .exert-mcp-web.jsonl laws
         run: |
           make ui "$GITHUB_WORKSPACE/.cache/bin/biome"
+          cargo build --profile release-fast -p exert-mcp
           "$GITHUB_WORKSPACE/.cache/bin/biome" check --config-path "$GITHUB_WORKSPACE/crates/exert-mcp/web/biome.json" "$GITHUB_WORKSPACE/crates/exert-mcp/web"
-          cargo run -q -p exert-mcp -- check .exert-mcp-web.jsonl --ci
+          ./target/release-fast/exert-mcp check .exert-mcp-web.jsonl --ci
 
       - name: Run Node & CDP dashboard tests
         run: |
-          cargo build -p exert-mcp
-          STRICT_BROWSER=1 CHROME_BIN="$(command -v google-chrome || command -v chromium || command -v chromium-browser)" \
+          EXERT_MCP_BIN="$GITHUB_WORKSPACE/target/release-fast/exert-mcp" \
+            STRICT_BROWSER=1 CHROME_BIN="$(command -v google-chrome || command -v chromium || command -v chromium-browser)" \
             node --test crates/exert-mcp/web/tests/*.test.mjs

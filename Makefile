@@ -155,9 +155,13 @@ build: ui ## Fast local build for dev cycle (inherits release opt-level without 
 build-release: ui ## Production slim binary build for CI/release (LTO + single codegen unit + strip)
 	@cargo build --workspace --release
 
-build-ffi: ## Build native shared lib + wasm32 artifact (typically run in ci.yml)
+build-ffi: ## Build production LTO shared lib + wasm32 artifact (for release.yml)
 	cargo rustc -p exert --lib --release --features wasm-abi --crate-type cdylib
 	cargo rustc -p exert --lib --release --no-default-features --features wasm-host --target wasm32-unknown-unknown --crate-type cdylib
+
+build-ffi-fast: ## Build fast shared lib + wasm32 artifact (for ci.yml)
+	cargo rustc -p exert --lib --profile release-fast --features wasm-abi --crate-type cdylib
+	cargo rustc -p exert --lib --profile release-fast --no-default-features --features wasm-host --target wasm32-unknown-unknown --crate-type cdylib
 
 format: $(CACHE_BIN)/biome ## Format Rust workspace and crates/exert-mcp/web/*
 	@cargo fmt --all

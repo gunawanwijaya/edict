@@ -18,7 +18,7 @@ env:
 
 jobs:
   verify:
-    name: verify freshness, quality, conformance & rustdoc
+    name: verify freshness, laws, UI & rustdoc
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -28,15 +28,16 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/.cargo/bin/
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-            .cache/
+            .cache/bin/
+            .cache/ui/
             target/
-          key: ${{ runner.os }}-release-verify-${{ hashFiles('**/Cargo.lock', 'Makefile', 'crates/**') }}
+          key: ${{ runner.os }}-release-fast-${{ hashFiles('**/Cargo.lock', 'Makefile', 'crates/**') }}
           restore-keys: |
-            ${{ runner.os }}-release-verify-
+            ${{ runner.os }}-release-fast-
+            ${{ runner.os }}-exert-mcp-lint-
             ${{ runner.os }}-cargo-
 
       - name: Verify freshness of actions, tools & dependencies
@@ -45,17 +46,12 @@ jobs:
         run: |
           sh .github/scripts/check-freshness.sh
 
-      - name: Install wasm32 & pinned cargo-llvm-cov
+      - name: Pack UI, run canon law/ratchet gates & check conformance (release-fast)
         run: |
-          rustup target add wasm32-unknown-unknown
-          rustup component add llvm-tools-preview
-          make ensure-llvm-cov
-
-      - name: Pack UI & run full quality + 32/32 conformance
-        run: |
-          make ui
-          make build-release
-          make quality
+          make ui "$GITHUB_WORKSPACE/.cache/bin/biome"
+          make build
+          ./target/release-fast/exert-mcp check .exert-mcp.jsonl --ci
+          ./target/release-fast/exert-mcp check .exert-mcp-web.jsonl --ci
           make check-conformance
 
       - name: Build rustdoc with warnings denied
@@ -65,7 +61,7 @@ jobs:
           cargo doc --workspace --no-deps
           tar -czf exert-rustdoc.tar.gz -C target/doc .
 
-      - name: Upload packaged UI & rustdoc
+      - name: Upload verified UI & rustdoc
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-common

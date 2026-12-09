@@ -9,6 +9,48 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 export const ROOT = resolve(HERE, "../../../..");
 export const OUT_DIR = join(ROOT, ".cache/cdp");
 
+/**
+ * Terminate a spawned process (and its POSIX process group) cleanly, escalating to SIGKILL.
+ * @param {import("node:child_process").ChildProcess} child
+ * @param {number} [graceMs]
+ */
+async function stopChild(child, graceMs = 800) {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+    return;
+  }
+
+  /** @param {NodeJS.Signals} sig */
+  const signalTree = (sig) => {
+    if (process.platform !== "win32" && child.pid) {
+      try {
+        process.kill(-child.pid, sig);
+        return;
+      } catch {
+        // Fall back to direct child signal.
+      }
+    }
+    try {
+      child.kill(sig);
+    } catch {
+      // Already exited.
+    }
+  };
+
+  await new Promise((resolveDone) => {
+    const timer = setTimeout(() => signalTree("SIGKILL"), graceMs);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolveDone(undefined);
+    });
+    signalTree("SIGTERM");
+  });
+
+  child.stdout?.destroy();
+  child.stderr?.destroy();
+}
+
 /** @returns {string} */
 export function findChromeBin() {
   const candidates = [
@@ -31,10 +73,13 @@ function findExertBin() {
   if (process.env.EXERT_MCP_BIN && existsSync(process.env.EXERT_MCP_BIN)) {
     return process.env.EXERT_MCP_BIN;
   }
-  const found = ["target/release-fast/exert-mcp", "target/debug/exert-mcp", "target/release/exert-mcp"]
-    .map((rel) => join(ROOT, rel))
-    .filter((p) => existsSync(p))
-    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+  const candidates = ["target/release-fast/exert-mcp", "target/release/exert-mcp", "target/debug/exert-mcp"].map(
+    (rel) => join(ROOT, rel),
+  );
+  if (process.env.CARGO_TARGET_DIR) {
+    candidates.push(join(process.env.CARGO_TARGET_DIR, "debug/exert-mcp"));
+  }
+  const found = candidates.filter((p) => existsSync(p)).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
   return found[0] || "";
 }
 
@@ -57,7 +102,7 @@ async function waitForPageWsUrl(port, timeoutMs = 8000) {
     } catch {
       // Browser still booting.
     }
-    await new Promise((r) => setTimeout(r, 80));
+    await new Promise((r) => setTimeout(r, 60));
   }
   throw new Error(`Timed out waiting for CDP page target on port ${port}`);
 }
@@ -75,52 +120,112 @@ export async function launchCdpSession(opts = {}) {
       "--no-sandbox",
       "--disable-gpu",
       "--disable-dev-shm-usage",
+      "--disable-background-networking",
+      "--disable-background-timer-throttling",
+      "--disable-backgrounding-occluded-windows",
+      "--disable-breakpad",
+      "--disable-client-side-phishing-detection",
+      "--disable-component-update",
+      "--disable-default-apps",
+      "--disable-extensions",
+      "--disable-hang-monitor",
+      "--disable-popup-blocking",
+      "--disable-prompt-on-repost",
+      "--disable-renderer-backgrounding",
+      "--disable-sync",
+      "--metrics-recording-only",
+      "--mute-audio",
       "--no-first-run",
       "--no-default-browser-check",
+      "--password-store=basic",
+      "--use-mock-keychain",
       "--remote-debugging-port=0",
       `--user-data-dir=${userDataDir}`,
       "about:blank",
     ],
-    { stdio: ["ignore", "ignore", "pipe"] },
+    {
+      detached: process.platform !== "win32",
+      env: {
+        ...process.env,
+        DBUS_SESSION_BUS_ADDRESS: "/dev/null",
+      },
+      stdio: ["ignore", "ignore", "pipe"],
+    },
   );
 
-  const port = await new Promise((resolvePort, reject) => {
-    let stderr = "";
-    const timer = setTimeout(() => reject(new Error(`Chrome did not emit DevTools port:\n${stderr}`)), 8000);
-    chrome.stderr.on("data", (chunk) => {
-      stderr += String(chunk);
-      const m = stderr.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//);
-      if (m) {
-        clearTimeout(timer);
-        resolvePort(Number(m[1]));
-      }
+  /** @type {number} */
+  let port;
+  try {
+    port = await new Promise((resolvePort, reject) => {
+      let stderr = "";
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          reject(new Error(`Chrome did not emit DevTools port:\n${stderr}`));
+        }
+      }, 10000);
+
+      chrome.stderr.on("data", (chunk) => {
+        const text = String(chunk);
+        if (!settled) {
+          stderr += text;
+          const m = stderr.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//);
+          if (m) {
+            settled = true;
+            clearTimeout(timer);
+            resolvePort(Number(m[1]));
+          }
+        }
+      });
+
+      chrome.once("exit", (code) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          reject(new Error(`Chrome exited early (${code}):\n${stderr}`));
+        }
+      });
     });
-    chrome.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Chrome exited early (${code}):\n${stderr}`));
-    });
-  });
+  } catch (err) {
+    await stopChild(chrome);
+    rmSync(userDataDir, { recursive: true, force: true });
+    throw err;
+  }
 
   const wsUrl = await waitForPageWsUrl(port);
   const ws = new WebSocket(wsUrl);
   await new Promise((resolveOpen, reject) => {
     ws.addEventListener("open", () => resolveOpen(undefined), { once: true });
-    ws.addEventListener("error", (e) => reject(e), { once: true });
+    ws.addEventListener("error", (e) => reject(new Error(`CDP WebSocket error: ${String(e)}`)), { once: true });
   });
 
   let nextId = 1;
-  /** @type {Map<number, { resolve: (v: any) => void, reject: (e: Error) => void }>} */
+  /** @type {Map<number, { resolve: (v: any) => void, reject: (e: Error) => void, timer: ReturnType<typeof setTimeout> }>} */
   const pending = new Map();
   /** @type {Map<string, Set<(ev: any) => void>>} */
   const listeners = new Map();
   /** @type {string[]} */
   const exceptions = [];
 
+  /** @param {string} reason */
+  const rejectAllPending = (reason) => {
+    for (const [id, slot] of pending.entries()) {
+      clearTimeout(slot.timer);
+      pending.delete(id);
+      slot.reject(new Error(reason));
+    }
+  };
+
+  ws.addEventListener("close", () => rejectAllPending("CDP WebSocket closed"));
+  ws.addEventListener("error", () => rejectAllPending("CDP WebSocket transport error"));
+
   ws.addEventListener("message", (msg) => {
     const data = JSON.parse(String(msg.data));
     if (data.id && pending.has(data.id)) {
       const slot = pending.get(data.id);
       pending.delete(data.id);
+      if (slot) clearTimeout(slot.timer);
       if (data.error) slot?.reject(new Error(data.error.message || JSON.stringify(data.error)));
       else slot?.resolve(data.result);
       return;
@@ -134,11 +239,18 @@ export async function launchCdpSession(opts = {}) {
     }
   });
 
-  /** @param {string} method @param {Record<string, unknown>} [params] */
-  function send(method, params = {}) {
+  /** @param {string} method @param {Record<string, unknown>} [params] @param {number} [timeoutMs] */
+  function send(method, params = {}, timeoutMs = 10000) {
+    if (ws.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error(`CDP WebSocket not open for ${method}`));
+    }
     const id = nextId++;
     return new Promise((resolveRes, reject) => {
-      pending.set(id, { resolve: resolveRes, reject });
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`CDP command timed out (${timeoutMs}ms): ${method}`));
+      }, timeoutMs);
+      pending.set(id, { resolve: resolveRes, reject, timer });
       ws.send(JSON.stringify({ id, method, params }));
     });
   }
@@ -198,13 +310,13 @@ export async function launchCdpSession(opts = {}) {
   }
 
   async function close() {
+    rejectAllPending("CDP session closing");
     try {
       ws.close();
     } catch {
       // Ignore close error.
     }
-    chrome.kill("SIGTERM");
-    await new Promise((r) => setTimeout(r, 100));
+    await stopChild(chrome);
     rmSync(userDataDir, { recursive: true, force: true });
   }
 
@@ -234,36 +346,66 @@ export async function startWorkbenchServer() {
   );
 
   const proc = spawn(bin, ["serve", "--http", dir], {
+    detached: process.platform !== "win32",
     env: {
       ...process.env,
+      EXERT_MCP_PORT: "0",
       EXERT_MCP_DASHBOARD_FILE: join(ROOT, ".cache/ui/exert-mcp-dashboard.html"),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
 
-  const origin = await new Promise((resolveUrl, reject) => {
-    let buf = "";
-    const timer = setTimeout(() => reject(new Error(`Timed out waiting for exert-mcp URL:\n${buf}`)), 6000);
-    proc.stdout.on("data", (chunk) => {
-      buf += String(chunk);
-      const m = buf.match(/"url":"(http:\/\/127\.0\.0\.1:\d+)\/?"/);
-      if (m) {
-        clearTimeout(timer);
-        resolveUrl(m[1]);
-      }
-    });
-    proc.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`exert-mcp exited early (${code}):\n${buf}`));
-    });
+  let errBuf = "";
+  proc.stderr.on("data", (chunk) => {
+    errBuf += String(chunk);
+    if (errBuf.length > 8192) errBuf = errBuf.slice(-8192);
   });
+
+  /** @type {string} */
+  let origin;
+  try {
+    origin = await new Promise((resolveUrl, reject) => {
+      let buf = "";
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          reject(new Error(`Timed out waiting for exert-mcp URL:\nstdout: ${buf}\nstderr: ${errBuf}`));
+        }
+      }, 8000);
+
+      proc.stdout.on("data", (chunk) => {
+        const text = String(chunk);
+        if (!settled) {
+          buf += text;
+          const m = buf.match(/"url":"(http:\/\/127\.0\.0\.1:\d+)\/?"/);
+          if (m) {
+            settled = true;
+            clearTimeout(timer);
+            resolveUrl(m[1]);
+          }
+        }
+      });
+
+      proc.once("exit", (code) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          reject(new Error(`exert-mcp exited early (${code}):\nstdout: ${buf}\nstderr: ${errBuf}`));
+        }
+      });
+    });
+  } catch (err) {
+    await stopChild(proc);
+    rmSync(dir, { recursive: true, force: true });
+    throw err;
+  }
 
   return {
     origin,
     dir,
     async close() {
-      proc.kill("SIGTERM");
-      await new Promise((r) => setTimeout(r, 150));
+      await stopChild(proc);
       rmSync(dir, { recursive: true, force: true });
     },
   };

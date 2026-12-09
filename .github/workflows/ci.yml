@@ -142,7 +142,12 @@ jobs:
 
       - name: Pack UI & enforce .edict-mcp-web.jsonl laws
         run: |
-          make ui .cache/bin/biome
+          make ui
+          if [ ! -x "$GITHUB_WORKSPACE/.cache/bin/biome" ]; then
+            mkdir -p "$GITHUB_WORKSPACE/.cache/bin"
+            curl -fsSL "https://github.com/biomejs/biome/releases/download/@biomejs/biome@2.6.10/biome-linux-x64" -o "$GITHUB_WORKSPACE/.cache/bin/biome"
+            chmod +x "$GITHUB_WORKSPACE/.cache/bin/biome"
+          fi
           (cd crates/edict-mcp/web && "$GITHUB_WORKSPACE/.cache/bin/biome" check .)
           cargo run -q -p edict-mcp -- check .edict-mcp-web.jsonl --ci
 

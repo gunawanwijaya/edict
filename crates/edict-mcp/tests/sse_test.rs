@@ -171,8 +171,8 @@ fn exercise_web_apis(url: &str) {
     let fp1 = extract_json_str(&ins_body, "fingerprint").expect("fp1");
 
     let rep_raw = r#"[0,\"law\",\"sec/b\",\"advisory\",\"^src/.*\",\"^$\",\"TOK_B\",\"B\",\"C\"]"#;
-    let mut_body = format!(
-        r#"{{"fingerprint":"{fp1}","edits":[{{"op":"replace","source":".edict.jsonl","line":2,"raw":"{rep_raw}"}},{{"op":"delete","source":".edict.jsonl","line":3}}]}}"#
+    let mut_body: String = format!(
+        r#"{{"fingerprint":"{fp1}","edits":[{{"op":"replace","source":".edict-mcp.jsonl","line":2,"raw":"{rep_raw}"}},{{"op":"delete","source":".edict-mcp.jsonl","line":3}}]}}"#
     );
     assert_eq!(http_req(url, "POST", "/api/save", &csrf, &mut_body).0, 200);
     assert_eq!(http_req(url, "GET", "/.hidden", &[], "").0, 403);

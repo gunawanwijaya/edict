@@ -17,8 +17,56 @@ env:
   NO_COLOR: "1"
 
 jobs:
-  gate:
-    name: edict self-test (ui, slim release, wasm/ffi, laws, clippy, unit, e2e)
+  edict:
+    name: edict (.edict.csv — core, no_std, wasm32, ffi)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache Cargo & target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-edict-${{ hashFiles('**/Cargo.lock', 'crates/edict/**') }}
+          restore-keys: |
+            ${{ runner.os }}-edict-
+            ${{ runner.os }}-cargo-
+
+      - name: Install wasm32 target & cargo-llvm-cov
+        run: |
+          rustup target add wasm32-unknown-unknown
+          rustup component add llvm-tools-preview
+          if ! command -v cargo-llvm-cov >/dev/null 2>&1; then
+            mkdir -p ~/.cargo/bin
+            curl -fsSL "https://github.com/taiki-e/cargo-llvm-cov/releases/latest/download/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz" \
+              | tar -xzf - -C ~/.cargo/bin
+          fi
+
+      - name: Stage 1 — zero-dep bootstrap & quality gate (.edict.csv)
+        run: |
+          deps=$(awk '/^\[dependencies\]/{f=1;next} /^\[/{f=0} f && /^[a-zA-Z0-9_-]+[[:space:]]*=/{c++} END{print c+0}' crates/edict/Cargo.toml)
+          printf "id,on,op,args\ncore.deps,1,equal,0\n" > target/bare-ci.csv
+          printf "core.deps,%s\n" "$deps" | cargo run -q -p edict --no-default-features --features csv,cli -- target/bare-ci.csv
+          make quality edict
+          make build-ffi
+
+      - name: Upload FFI & WASM artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: edict-core-linux-x86_64
+          path: |
+            target/release/libedict.so
+            target/wasm32-unknown-unknown/release/edict.wasm
+          retention-days: 14
+
+  edict-mcp:
+    name: edict-mcp (.edict-mcp.jsonl — server, gates, 32/32 conformance)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -34,67 +82,72 @@ jobs:
             ~/.cargo/git/db/
             .cache/
             target/
-          key: ${{ runner.os }}-cargo-ui-${{ hashFiles('**/Cargo.lock', 'crates/edict-mcp/web/**') }}
+          key: ${{ runner.os }}-edict-mcp-${{ hashFiles('**/Cargo.lock', 'crates/edict-mcp/**') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-ui-
+            ${{ runner.os }}-edict-mcp-
             ${{ runner.os }}-cargo-
 
-      - name: Install wasm32 target & cargo-llvm-cov
+      - name: Install cargo-llvm-cov
         run: |
-          rustup target add wasm32-unknown-unknown
           rustup component add llvm-tools-preview
           if ! command -v cargo-llvm-cov >/dev/null 2>&1; then
             mkdir -p ~/.cargo/bin
             curl -fsSL "https://github.com/taiki-e/cargo-llvm-cov/releases/latest/download/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz" \
               | tar -xzf - -C ~/.cargo/bin
           fi
-          cargo llvm-cov --version
 
-      - name: Pack UI assets into .cache/ui/
+      - name: Pack UI, build release & run quality + 32/32 conformance
         run: |
-          echo "::group::make ui"
           make ui
-          echo "::endgroup::"
-
-      - name: Build slim production binaries + FFI/WASM artifacts & check formatting
-        run: |
-          echo "::group::cargo fmt --check, make build-release & make build-ffi"
-          cargo fmt --all --check
           make build-release
-          make build-ffi
-          echo "::endgroup::"
+          make quality edict-mcp
+          make check-conformance
 
-      - name: Stage 1 & Stage 2 Self-test (edict + edict-mcp)
+      - name: Negative fail-closed check & SHA-256
         run: |
-          echo "::group::Stage 1 — bare zero-dep edict CSV bootstrap check"
-          deps=$(awk '/^\[dependencies\]/{f=1;next} /^\[/{f=0} f && /^[a-zA-Z0-9_-]+[[:space:]]*=/{c++} END{print c+0}' crates/edict/Cargo.toml)
-          printf "id,on,op,args\ncore.deps,1,equal,0\n" > target/bare-ci.csv
-          printf "core.deps,%s\n" "$deps" | cargo run -q -p edict --no-default-features --features csv,cli -- target/bare-ci.csv
-          echo "::endgroup::"
-
-          echo "::group::Stage 2 — positive gate (laws, clippy, wasm32, unit, e2e)"
-          ./target/release/edict-mcp check --ci
-          echo "::endgroup::"
-
-          echo "::group::Stage 2 — negative fail-closed check"
           if ./target/release/edict-mcp check --ci -f nonexistent.jsonl; then
             echo "ERROR: expected non-zero exit on missing canon file" >&2
             exit 1
           fi
-          echo "PASS: negative case failed closed"
-          echo "::endgroup::"
+          (cd target/release && sha256sum edict-mcp > SHA256SUMS && cat SHA256SUMS)
 
-      - name: Generate SHA-256 checksums
-        run: |
-          (cd target/release && sha256sum edict-mcp libedict.so > SHA256SUMS && cat SHA256SUMS)
-
-      - name: Upload release binaries, WASM & checksums
+      - name: Upload edict-mcp binary & checksums
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: edict-linux-x86_64
+          name: edict-mcp-linux-x86_64
           path: |
             target/release/edict-mcp
-            target/release/libedict.so
             target/release/SHA256SUMS
-            target/wasm32-unknown-unknown/release/edict.wasm
           retention-days: 14
+
+  edict-mcp-web:
+    name: edict-mcp-web (.edict-mcp-web.jsonl — UI laws, Biome, Node & CDP)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache Cargo, UI & Biome
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            .cache/
+            target/
+          key: ${{ runner.os }}-edict-mcp-web-${{ hashFiles('**/Cargo.lock', 'crates/edict-mcp/web/**') }}
+          restore-keys: |
+            ${{ runner.os }}-edict-mcp-web-
+            ${{ runner.os }}-cargo-
+
+      - name: Pack UI & enforce .edict-mcp-web.jsonl laws
+        run: |
+          make ui
+          (cd crates/edict-mcp/web && "$GITHUB_WORKSPACE/.cache/bin/biome" check .)
+          cargo run -q -p edict-mcp -- check .edict-mcp-web.jsonl --ci
+
+      - name: Run Node & CDP dashboard tests
+        run: |
+          cargo build -p edict-mcp
+          STRICT_BROWSER=1 CHROME_BIN="$(command -v google-chrome || command -v chromium || command -v chromium-browser)" \
+            node --test crates/edict-mcp/web/tests/*.test.mjs

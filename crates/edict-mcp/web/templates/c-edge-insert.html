@@ -1,0 +1,37 @@
+<template id="c-edge-insert">
+  <li data-edge-slot>
+    <button type="button" data-edge data-ref="edge-btn" aria-label="Insert row">
+      <span data-edge-bar
+        ><span data-edge-plus
+          ><svg aria-hidden="true"><use href="#i-plus" /></svg></span
+        ></span
+      >
+    </button>
+    <form data-edge-form data-ref="edge-form" hidden>
+      <div data-edge-row>
+        <span data-badge="icon" data-ref="edge-icon"
+          ><svg aria-hidden="true"><use data-ref="edge-icon-use" href="#i-type-law" /></svg></span
+        >
+        <select name="row_kind" aria-label="Row type" data-ref="edge-kind">
+          <option value="law">law</option>
+          <option value="gate">gate</option>
+          <option value="ratchet">ratchet</option>
+          <option value="fact">fact</option>
+          <option value="tool">tool</option>
+          <option value="upstream">upstream</option>
+          <option value="decision">decision</option>
+        </select>
+        <input
+          type="text"
+          name="raw_row"
+          spellcheck="false"
+          autocomplete="off"
+          aria-label="Row JSONL array"
+          data-ref="edge-input"
+        >
+        <button type="submit" data-variant="primary" data-ref="edge-stage">Stage</button>
+        <button type="button" data-ref="edge-cancel">Cancel</button>
+      </div>
+    </form>
+  </li>
+</template>

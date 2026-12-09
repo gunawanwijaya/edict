@@ -1,0 +1,39 @@
+@layer tokens {
+  :root {
+    --tok-key: light-dark(#1d4ed8, #93c5fd);
+    --tok-str: light-dark(#15803d, #86efac);
+    --tok-num: light-dark(#b45309, #fcd34d);
+    --tok-bool: light-dark(#7e22ce, #d8b4fe);
+    --tok-null: light-dark(#be185d, #f9a8d4);
+    --tok-punc: var(--muted);
+  }
+
+  :root[data-cvd="on"] {
+    --tok-key: light-dark(#005ab5, #7dd3fc);
+    --tok-str: light-dark(#0072b2, #56b4e9);
+    --tok-num: light-dark(#c2410c, #fb923c);
+    --tok-bool: light-dark(#7c3aed, #c084fc);
+    --tok-null: light-dark(#9a3412, #fde047);
+  }
+}
+
+@layer components {
+  pre [data-tok="key"] {
+    color: var(--tok-key);
+  }
+  pre [data-tok="str"] {
+    color: var(--tok-str);
+  }
+  pre [data-tok="num"] {
+    color: var(--tok-num);
+  }
+  pre [data-tok="bool"] {
+    color: var(--tok-bool);
+  }
+  pre [data-tok="null"] {
+    color: var(--tok-null);
+  }
+  pre [data-tok="punc"] {
+    color: var(--tok-punc);
+  }
+}

@@ -1,16 +1,17 @@
 // @ts-check
 
 /**
- * @typedef {{ project?: string, mode: string, mcp_http: boolean, vcs: string, dirty?: boolean }} MetaResp
+ * @typedef {{ project?: string, mode: string, mcp_http: boolean, vcs: string, dirty?: boolean, version?: string, git_sha?: string }} MetaResp
  * @typedef {{ source: string, line: number, toggle: number, raw: string }} RowCoord
  * @typedef {RowCoord & { id: string, severity: string, include: string, title: string, remediation: string }} LawSummary
  * @typedef {RowCoord & { id: string, cmd: string[], timeout_sec: number }} GateSummary
  * @typedef {RowCoord & { kind: string, file: string, max: number }} RatchetSummary
+ * @typedef {RowCoord & { id: string, min: number, max: number }} FactSummary
  * @typedef {RowCoord & { name: string, description: string, cmd: string[] }} ToolSummary
  * @typedef {{ state: string, conformance?: string, protocol_version?: string, tool_count?: number, error?: string }} UpstreamStatus
  * @typedef {RowCoord & { id: string, description: string, cmd: string[], allow: string[], status?: UpstreamStatus }} UpstreamSummary
  * @typedef {RowCoord & { seq: number, summary: string, reason: string, tradeoffs: string, ts: string }} DecisionSummary
- * @typedef {{ schema?: string, root_file?: string, uninitialized?: boolean, detected_stacks?: string[], fingerprint?: string, laws?: LawSummary[], gates?: GateSummary[], ratchets?: RatchetSummary[], tools?: ToolSummary[], upstreams?: UpstreamSummary[], decisions?: DecisionSummary[], raw_lines?: number, error?: string }} EdictResp
+ * @typedef {{ schema?: string, root_file?: string, uninitialized?: boolean, detected_stacks?: string[], fingerprint?: string, laws?: LawSummary[], gates?: GateSummary[], ratchets?: RatchetSummary[], facts?: FactSummary[], tools?: ToolSummary[], upstreams?: UpstreamSummary[], decisions?: DecisionSummary[], raw_lines?: number, error?: string }} EdictResp
  * @typedef {{ name: string, description?: string, inputSchema?: { properties?: Record<string, unknown> } }} McpTool
  * @typedef {{ op?: "toggle" | "replace" | "insert" | "delete", source?: string, line?: number, toggle?: number, raw?: string }} SaveEdit
  */

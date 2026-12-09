@@ -49,15 +49,16 @@ impl CanonLocation {
                 root_file: "data.jsonl".to_string(),
             };
         }
-        if project.join(".edict.jsonl").is_file() {
-            return Self {
-                dir: project.to_path_buf(),
-                root_file: ".edict.jsonl".to_string(),
-                exists: true,
-            };
+        for name in [".edict-mcp.jsonl", ".edict.jsonl"] {
+            if project.join(name).is_file() {
+                return Self {
+                    dir: project.to_path_buf(),
+                    root_file: name.to_string(),
+                    exists: true,
+                };
+            }
         }
-        let legacy = project.join(".edict").join("data.jsonl");
-        if legacy.is_file() {
+        if project.join(".edict").join("data.jsonl").is_file() {
             return Self {
                 dir: project.join(".edict"),
                 root_file: "data.jsonl".to_string(),
@@ -66,11 +67,10 @@ impl CanonLocation {
         }
         Self {
             dir: project.to_path_buf(),
-            root_file: ".edict.jsonl".to_string(),
+            root_file: ".edict-mcp.jsonl".to_string(),
             exists: false,
         }
     }
-
     pub fn from_path(target: &Path) -> Self {
         if is_jsonl_path(target, "") {
             split_jsonl_loc(target, Path::new("."))

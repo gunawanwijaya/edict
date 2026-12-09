@@ -1,118 +1,217 @@
 // @ts-check
 
 import { h, signal } from "./dom.js";
-import { state } from "./state.js";
+import { state, THEME_ORDER } from "./state.js";
 
-export function focusFilter() {
-  if (state.tab.get() !== "overview") state.tab.set("overview");
-  const input = document.querySelector('[data-ref="filter-input"]');
-  if (input instanceof HTMLInputElement) {
-    input.focus();
-    input.select();
-  }
+const JSON_TOKEN_RE =
+  /("(?:\\u[\da-fA-F]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[{}[\],:])/g;
+
+/**
+ * @param {string} kind
+ * @param {string} text
+ */
+function makeTok(kind, text) {
+  return h("#c-tok", null, { tok: { text, "data-tok": kind } });
 }
 
 /**
- * @param {HTMLElement} current
- * @param {1 | -1} delta
+ * Tokenize JSON text into cloned `<span data-tok="...">` nodes (strict-CSP safe).
+ * @param {string} text
+ * @returns {DocumentFragment}
  */
-function stepSwitchFocus(current, delta) {
-  const stop = current.closest('main [data-switch], main [data-segmented] button[tabindex="0"]');
-  if (!(stop instanceof HTMLElement)) return false;
-  /** @type {HTMLElement[]} */
-  const stops = [];
-  for (const el of document.querySelectorAll('main [data-switch], main [data-segmented] button[tabindex="0"]')) {
-    if (el instanceof HTMLElement && !el.closest("[hidden]")) stops.push(el);
+export function highlightJson(text) {
+  const frag = document.createDocumentFragment();
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+    frag.append(document.createTextNode(text));
+    return frag;
   }
-  const next = stops[stops.indexOf(stop) + delta];
-  if (next) {
-    next.focus();
-    next.scrollIntoView({ block: "nearest" });
+  let last = 0;
+  for (const m of text.matchAll(JSON_TOKEN_RE)) {
+    const idx = m.index ?? 0;
+    if (idx > last) frag.append(document.createTextNode(text.slice(last, idx)));
+    const raw = m[0];
+    if (raw.startsWith('"')) {
+      if (m[2]) {
+        const colonIdx = raw.lastIndexOf(":");
+        frag.append(makeTok("key", raw.slice(0, colonIdx)), makeTok("punc", raw.slice(colonIdx)));
+      } else {
+        frag.append(makeTok("str", raw));
+      }
+    } else if (raw === "true" || raw === "false") {
+      frag.append(makeTok("bool", raw));
+    } else if (raw === "null") {
+      frag.append(makeTok("null", raw));
+    } else if (/^[{}[\],:]$/.test(raw)) {
+      frag.append(makeTok("punc", raw));
+    } else {
+      frag.append(makeTok("num", raw));
+    }
+    last = idx + raw.length;
   }
-  return true;
+  if (last < text.length) frag.append(document.createTextNode(text.slice(last)));
+  if (text.endsWith("\n")) frag.append(document.createTextNode(" "));
+  return frag;
 }
 
-/** @param {{ onSave: () => void, onReload: () => void }} actions */
-export function bindGlobalKeys(actions) {
-  window.addEventListener("keydown", (/** @type {KeyboardEvent} */ e) => {
-    const mod = e.ctrlKey || e.metaKey;
-    const t = e.target;
-    const inField = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement;
-
-    if (!mod && !e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp") && t instanceof HTMLElement) {
-      if (stepSwitchFocus(t, e.key === "ArrowDown" ? 1 : -1)) {
-        e.preventDefault();
-        return;
+/**
+ * Extract `result.content[].text` from a JSON-RPC response and normalize each entry into JSONL rows.
+ * @param {string} rawOutput
+ * @returns {string[]}
+ */
+function extractJsonlRows(rawOutput) {
+  /** @type {string[]} */
+  const rows = [];
+  let parsed;
+  try {
+    parsed = JSON.parse(rawOutput);
+  } catch {
+    return rows;
+  }
+  const content = parsed?.result?.content;
+  if (!Array.isArray(content)) return rows;
+  for (const item of content) {
+    const rawText = item?.text;
+    if (typeof rawText !== "string") continue;
+    const text = rawText.trim();
+    if (!text) continue;
+    try {
+      const val = JSON.parse(text);
+      if (Array.isArray(val)) {
+        for (const el of val) rows.push(JSON.stringify(el));
+      } else {
+        rows.push(JSON.stringify(val, null, 2));
       }
-    }
-    if ((mod && e.key.toLowerCase() === "k") || (!mod && !e.altKey && !inField && e.key === "/")) {
-      e.preventDefault();
-      focusFilter();
-      return;
-    }
-    if (mod && e.key === "Enter") {
-      if (state.tab.get() === "overview" && Object.keys(state.staged.get()).length > 0) {
-        e.preventDefault();
-        actions.onSave();
-      } else if (state.tab.get() === "sim" && state.meta.get().mcp_http) {
-        const form = document.querySelector('[data-ref="sim-form"]');
-        if (form instanceof HTMLFormElement) {
-          e.preventDefault();
-          form.requestSubmit();
+      continue;
+    } catch {}
+    const lines = text
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const allJson =
+      lines.length > 1 &&
+      lines.every((l) => {
+        try {
+          JSON.parse(l);
+          return true;
+        } catch {
+          return false;
         }
-      }
-      return;
+      });
+    if (allJson) {
+      for (const l of lines) rows.push(JSON.stringify(JSON.parse(l)));
+    } else {
+      rows.push(text);
     }
-    if (e.altKey && !mod) {
-      const k = e.key.toLowerCase();
-      if (k === "1") {
-        e.preventDefault();
-        state.tab.set("overview");
-      } else if (k === "2") {
-        e.preventDefault();
-        state.tab.set("sim");
-      } else if (k === "c") {
-        e.preventDefault();
-        state.cvd.set(!state.cvd.get());
-      } else if (k === "r") {
-        e.preventDefault();
-        actions.onReload();
-      }
-    }
+  }
+  return rows;
+}
+
+/**
+ * @param {string} name
+ * @param {(name: string) => void} onSelect
+ */
+function renderToolRadio(name, onSelect) {
+  return h("#c-radio-pill", null, {
+    btn: {
+      "aria-pressed": signal.derived([state.selectedTool], () =>
+        state.selectedTool.get() === name ? "true" : "false",
+      ),
+      on: { click: () => onSelect(name) },
+    },
+    label: name,
   });
 }
 
-/** @param {(e: SubmitEvent) => void} onSubmit */
-export function buildSim(onSubmit) {
+export function focusFilter() {
+  state.tab.set("overview");
+  const el = document.querySelector('[data-ref="filter-input"]');
+  if (el instanceof HTMLInputElement) {
+    el.focus();
+    el.select();
+  }
+}
+
+/** @param {{ onSave: () => void, onReload: () => void }} handlers */
+export function bindGlobalKeys(handlers) {
+  document.addEventListener("keydown", (e) => {
+    const target = e.target;
+    const inEditable =
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      return focusFilter();
+    }
+    if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !inEditable) {
+      e.preventDefault();
+      return focusFilter();
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && Object.keys(state.staged.get()).length > 0) {
+      e.preventDefault();
+      return handlers.onSave();
+    }
+    if (!e.altKey || e.ctrlKey || e.metaKey) return;
+    const k = e.key.toLowerCase();
+    if (k === "1") state.tab.set("overview");
+    else if (k === "2") state.tab.set("sim");
+    else if (k === "r") handlers.onReload();
+    else if (k === "t") {
+      state.theme.set(THEME_ORDER[(THEME_ORDER.indexOf(state.theme.get()) + 1) % 3]);
+    } else if (k === "c") state.cvd.set(!state.cvd.get());
+    else return;
+    e.preventDefault();
+  });
+}
+
+/**
+ * @param {(e: SubmitEvent) => void} onSubmit
+ * @param {(name: string) => void} onSelectTool
+ */
+export function buildSim(onSubmit, onSelectTool) {
   const s = state;
-  return h("#sim", null, {
-    "sim-disabled": {
-      hidden: signal.derived([s.meta], () => Boolean(s.meta.get().mcp_http)),
-    },
-    "sim-latency": signal.derived([s.sim], () => s.sim.get().latency),
-    "sim-form": { on: { submit: onSubmit } },
-    "sim-tool": signal.derived([s.mcpTools], () =>
-      s.mcpTools.get().map((t) => h("#option", null, { opt: { text: t.name, value: t.name } })),
-    ),
-    "sim-desc": signal.derived(
-      [s.mcpTools, s.selectedTool],
-      () => s.mcpTools.get().find((t) => t.name === s.selectedTool.get())?.description || "No active tools defined.",
-    ),
+  const contentRows = signal.derived([s.sim], () => extractJsonlRows(s.sim.get().output));
+
+  return h("#v-sim", null, {
+    "sim-tools": signal.derived([s.mcpTools], () => {
+      const tools = s.mcpTools.get();
+      if (tools.length === 0) {
+        return [h("#c-empty-code", null, { msg: "No MCP tools available (stdio mode)" })];
+      }
+      return tools.map((t) => renderToolRadio(t.name, onSelectTool));
+    }),
+    "sim-desc": signal.derived([s.mcpTools, s.selectedTool], () => {
+      const t = s.mcpTools.get().find((x) => x.name === s.selectedTool.get());
+      return t?.description || "Select a tool to inspect its schema.";
+    }),
+    "sim-args-hl": signal.derived([s.argsText], () => [highlightJson(s.argsText.get())]),
     "sim-args": {
       value: s.argsText,
       on: {
         input: (/** @type {Event} */ e) => {
           if (e.target instanceof HTMLTextAreaElement) s.argsText.set(e.target.value);
         },
+        scroll: (/** @type {Event} */ e) => {
+          if (!(e.target instanceof HTMLTextAreaElement)) return;
+          const hl = e.target.previousElementSibling;
+          if (hl instanceof HTMLElement) hl.scrollTop = e.target.scrollTop;
+        },
       },
     },
-    "sim-run": {
-      disabled: signal.derived([s.meta, s.sim], () => !s.meta.get().mcp_http || s.sim.get().status === "running"),
-    },
+    "sim-form": { on: { submit: onSubmit } },
+    "sim-run": { disabled: signal.derived([s.meta], () => !s.meta.get().mcp_http) },
+    "sim-latency": signal.derived([s.sim], () => s.sim.get().latency),
     "sim-status": {
       text: signal.derived([s.sim], () => s.sim.get().status),
       "data-state": signal.derived([s.sim], () => s.sim.get().status),
     },
-    "sim-out": signal.derived([s.sim], () => s.sim.get().output),
+    "sim-content": {
+      hidden: signal.derived([contentRows], () => contentRows.get().length === 0),
+      children: signal.derived([contentRows], () =>
+        contentRows.get().map((row) => h("#c-jsonl-row", null, { row: [highlightJson(row)] })),
+      ),
+    },
+    "sim-output": signal.derived([s.sim], () => [highlightJson(s.sim.get().output)]),
   });
 }

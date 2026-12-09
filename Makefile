@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help tools ui build build-release build-ffi format quality hooks test-unit test-e2e check-conformance gate mcp mcp-stdio lgtm load clean
+.PHONY: help tools ui build build-release build-ffi format quality hooks test-unit test-e2e test-ui check-conformance gate mcp mcp-stdio lgtm load clean
 
 CACHE_DIR   := $(abspath .cache)
 CACHE_BIN   := $(CACHE_DIR)/bin
@@ -112,7 +112,7 @@ build-ffi: ## Build native shared lib + wasm32 artifact (typically run in ci.yml
 
 format: $(CACHE_BIN)/biome ## Format Rust workspace and crates/edict-mcp/web/*
 	@cargo fmt --all
-	@cd $(MCP_DIR)/web && "$(CACHE_BIN)/biome" check --write .
+	@"$(CACHE_BIN)/biome" check --write $(MCP_DIR)/web
 
 ifeq (quality,$(firstword $(MAKECMDGOALS)))
   QUALITY_ARGS := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
@@ -136,6 +136,10 @@ test-unit: ui ## Run Rust workspace unit tests only
 test-e2e: ui
 	cargo test -p edict --test main
 	cargo test -p edict-mcp --test main
+
+test-ui: build ## Run web UI Node & CDP browser tests (saves PNGs to .cache/cdp/)
+	@rm -f "$(CACHE_DIR)/cdp"/*.png
+	@EDICT_MCP_BIN="$(MCP_BIN)" STRICT_BROWSER=1 node --test $(MCP_DIR)/web/tests/*.test.mjs
 
 check-conformance: build $(CACHE_BIN)/mcp-conformance ## Run all 32 MCP conformance scenarios
 	@set -eu; \

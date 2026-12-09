@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+type InsertOp = (Option<usize>, String);
+
 #[derive(Clone)]
 enum LineOp {
     Toggle(u8),
@@ -107,15 +109,37 @@ fn patch_file_lines(
     raw: &str,
     existed: bool,
     ops: Option<&BTreeMap<usize, LineOp>>,
-    inserts: Option<&Vec<String>>,
+    inserts: Option<&[InsertOp]>,
 ) -> Result<String, String> {
     let trailing_nl = raw.ends_with('\n');
     let mut lines: Vec<String> = raw.split('\n').map(String::from).collect();
     if trailing_nl && lines.last().is_some_and(String::is_empty) {
         lines.pop();
     }
-    if let Some(ops) = ops {
-        for (&line_no, op) in ops.iter().rev() {
+
+    let mut pos_inserts: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    let mut eof_inserts: Vec<String> = Vec::new();
+    if let Some(list) = inserts {
+        for (line_opt, row) in list {
+            match line_opt {
+                Some(line_no) => {
+                    if *line_no < 2 || *line_no > lines.len() + 1 {
+                        return Err(format!("Insert line {line_no} out of range"));
+                    }
+                    pos_inserts.entry(*line_no).or_default().push(row.clone());
+                }
+                None => eof_inserts.push(row.clone()),
+            }
+        }
+    }
+
+    let mut all_lines: Vec<usize> = ops.map(|m| m.keys().copied().collect()).unwrap_or_default();
+    all_lines.extend(pos_inserts.keys().copied());
+    all_lines.sort_unstable();
+    all_lines.dedup();
+
+    for line_no in all_lines.into_iter().rev() {
+        if let Some(op) = ops.and_then(|m| m.get(&line_no)) {
             if line_no == 0 || line_no > lines.len() {
                 return Err(format!("Line {line_no} out of range"));
             }
@@ -126,10 +150,15 @@ fn patch_file_lines(
                 }
             }
         }
+        if let Some(rows) = pos_inserts.get(&line_no) {
+            let idx = (line_no - 1).min(lines.len());
+            for row in rows.iter().rev() {
+                lines.insert(idx, row.clone());
+            }
+        }
     }
-    if let Some(to_append) = inserts {
-        lines.extend(to_append.iter().cloned());
-    }
+
+    lines.extend(eof_inserts);
     let mut out = lines.join("\n");
     if trailing_nl || !existed {
         out.push('\n');
@@ -169,7 +198,7 @@ fn write_and_validate(
     loc: &mut CanonLocation,
     upstreams: &UpstreamPool,
     line_ops: &BTreeMap<String, BTreeMap<usize, LineOp>>,
-    inserts: &BTreeMap<String, Vec<String>>,
+    inserts: &BTreeMap<String, Vec<InsertOp>>,
 ) -> (u16, Value) {
     let mut targets: Vec<String> = line_ops.keys().chain(inserts.keys()).cloned().collect();
     targets.sort();
@@ -182,7 +211,12 @@ fn write_and_validate(
             Ok(t) => t,
             Err(err_json) => return (500, err_json),
         };
-        let out = match patch_file_lines(&raw, existed, line_ops.get(&src), inserts.get(&src)) {
+        let out = match patch_file_lines(
+            &raw,
+            existed,
+            line_ops.get(&src),
+            inserts.get(&src).map(Vec::as_slice),
+        ) {
             Ok(s) => s,
             Err(msg) => return (400, json!({"error": format!("{src}: {msg}")})),
         };
@@ -253,7 +287,7 @@ fn parse_edit_item(
     default_insert_src: &str,
     allowed: &[String],
     line_ops: &mut BTreeMap<String, BTreeMap<usize, LineOp>>,
-    inserts: &mut BTreeMap<String, Vec<String>>,
+    inserts: &mut BTreeMap<String, Vec<InsertOp>>,
 ) -> Result<(), (u16, Value)> {
     let op = item.get("op").and_then(Value::as_str).unwrap_or("toggle");
     let fallback_src = if op == "insert" {
@@ -274,7 +308,21 @@ fn parse_edit_item(
     if op == "insert" {
         let raw = item.get("raw").and_then(Value::as_str).unwrap_or("");
         let valid = EdictStore::validate_row_raw(raw).map_err(|e| (400, json!({"error": e})))?;
-        inserts.entry(src.to_string()).or_default().push(valid);
+        let line_opt = item
+            .get("line")
+            .and_then(Value::as_u64)
+            .filter(|&n| n > 0)
+            .map(|n| n as usize);
+        if let Some(1) = line_opt {
+            return Err((
+                400,
+                json!({"error": "Cannot insert before header line 1; line must be >= 2"}),
+            ));
+        }
+        inserts
+            .entry(src.to_string())
+            .or_default()
+            .push((line_opt, valid));
         return Ok(());
     }
     let line = item.get("line").and_then(Value::as_u64).unwrap_or(0) as usize;

@@ -10,11 +10,13 @@
       background: var(--surface);
       color: var(--muted);
     }
+
     :scope:focus-within {
       border-color: var(--focus);
       outline: max(2px, 0.125rem) solid var(--focus);
       outline-offset: 0;
     }
+
     input[type="search"] {
       flex: 1;
       min-width: 0;
@@ -23,11 +25,13 @@
       background: transparent;
       color: var(--fg);
       font: inherit;
+
       &:focus,
       &:focus-visible {
         outline: 0;
       }
     }
+
     kbd {
       display: inline-flex;
       align-items: center;
@@ -40,6 +44,7 @@
       line-height: 1.3;
       user-select: none;
       cursor: pointer;
+
       &:hover {
         color: var(--fg);
         border-color: var(--muted);
@@ -49,56 +54,79 @@
 
   @scope ([data-stage-curtain]) {
     :scope {
-      position: sticky;
-      top: 0;
-      z-index: 20;
-      margin: 0 -0.5rem;
-      padding: 0.85rem 0.5rem 1.35rem;
+      position: absolute;
+      inset-inline: 0;
+      top: 100%;
+      z-index: 30;
+      padding: 0.5rem 0.25rem 1.15rem;
       background: linear-gradient(
         to bottom,
         var(--bg) 0%,
-        color-mix(in oklab, var(--bg) 94%, transparent) 68%,
+        var(--bg) calc(100% - 1.15rem),
+        color-mix(in oklab, var(--bg) 75%, transparent) calc(100% - 0.7rem),
+        color-mix(in oklab, var(--bg) 25%, transparent) calc(100% - 0.3rem),
         transparent 100%
       );
       pointer-events: none;
+      opacity: 1;
+      translate: 0 0;
+      transition:
+        opacity 180ms ease,
+        translate 180ms ease,
+        display 180ms allow-discrete;
     }
+
+    @starting-style {
+      :scope {
+        opacity: 0;
+        translate: 0 -0.45rem;
+      }
+    }
+
+    :scope[hidden] {
+      opacity: 0;
+      translate: 0 -0.45rem;
+    }
+
     aside[data-stagebar] {
       pointer-events: auto;
       display: flex;
       flex-direction: column;
-      gap: 0.6rem;
-      padding: 0.8rem 1rem;
+      gap: 0.45rem;
+      padding: 0.55rem 0.85rem;
       border-radius: var(--radius);
       border: var(--hairline) solid var(--amber);
-      background: linear-gradient(135deg, color-mix(in oklab, var(--surface) 90%, var(--amber)), var(--surface) 65%);
-      box-shadow: 0 0.65rem 1.5rem color-mix(in oklab, #000000 32%, transparent);
+      background: linear-gradient(135deg, color-mix(in oklab, var(--surface) 92%, var(--amber)), var(--surface) 65%);
+      box-shadow: 0 0.6rem 1.5rem color-mix(in oklab, #000000 36%, transparent);
     }
+
     [data-stage-head] {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 0.75rem;
+      gap: 0.55rem;
+
       & > div {
         display: flex;
         align-items: center;
-        gap: 0.6rem;
+        gap: 0.5rem;
         flex-wrap: wrap;
       }
     }
+
     [data-diff] {
       display: flex;
       flex-direction: column;
-      gap: 0.25rem;
-      padding: 0.45rem 0.7rem;
+      gap: 0.2rem;
+      padding: 0.35rem 0.55rem;
       border-radius: var(--radius);
       border: var(--hairline) solid var(--border);
       background: var(--bg);
-      min-height: 2.5rem;
-      max-height: 55dvh;
-      resize: vertical;
+      max-height: 28dvh;
       overflow: auto;
     }
+
     figure[data-hunk="inline"] {
       margin: 0;
       display: flex;
@@ -108,6 +136,7 @@
       font-size: 0.82rem;
       line-height: 1.45;
     }
+
     figure[data-hunk="block"] {
       margin: 0;
       display: flex;
@@ -115,6 +144,7 @@
       gap: 0.16rem;
       padding-top: 0.15rem;
     }
+
     [data-loc],
     figcaption {
       min-width: 3ch;
@@ -124,14 +154,17 @@
       user-select: none;
       flex: none;
     }
+
     [data-code] {
       color: var(--fg);
       font-size: 0.82rem;
       white-space: pre;
     }
+
     [data-ctx] {
       color: var(--muted);
     }
+
     [data-line] {
       display: flex;
       align-items: baseline;
@@ -139,16 +172,19 @@
       padding: 0.1rem 0.4rem;
       white-space: pre;
     }
+
     [data-line="old"] [data-sign] {
       color: var(--red);
       font-weight: 700;
       user-select: none;
     }
+
     [data-line="next"] [data-sign] {
       color: var(--green);
       font-weight: 700;
       user-select: none;
     }
+
     del,
     ins {
       display: inline-block;
@@ -157,12 +193,14 @@
       font-size: 0.82rem;
       line-height: 1.25;
     }
+
     del {
       text-decoration: line-through;
       border: var(--hairline) dashed var(--red);
       background: color-mix(in oklab, var(--red) 20%, transparent);
       color: var(--red);
     }
+
     ins {
       text-decoration: none;
       font-weight: 700;
@@ -174,11 +212,18 @@
 
   @scope (nav[data-ref="tablist"]) {
     :scope {
+      width: 100%;
+      max-width: 72rem;
+      margin-inline: auto;
       display: flex;
+      align-items: center;
       gap: 0.35rem;
       padding: 0.45rem 1.25rem 0;
-      border-bottom: var(--hairline) solid var(--border);
-      background: var(--surface);
+    }
+
+    [data-tab-mode] {
+      margin-left: auto;
+      margin-bottom: 0.45rem;
     }
     button[role="tab"] {
       display: inline-flex;
@@ -192,13 +237,16 @@
       border-radius: var(--radius) var(--radius) 0 0;
       font: inherit;
       cursor: pointer;
+
       &:focus-visible {
         outline-offset: max(-2px, -0.125rem);
       }
+
       &:hover {
         color: var(--fg);
         background: color-mix(in oklab, var(--surface-hover) 65%, transparent);
       }
+
       &[data-active] {
         color: var(--fg);
         background: color-mix(in oklab, var(--fg) 6%, transparent);
@@ -206,5 +254,45 @@
         font-weight: 600;
       }
     }
+  }
+}
+
+@layer tokens {
+  :root {
+    --tok-key: light-dark(#1d4ed8, #93c5fd);
+    --tok-str: light-dark(#15803d, #86efac);
+    --tok-num: light-dark(#b45309, #fcd34d);
+    --tok-bool: light-dark(#7e22ce, #d8b4fe);
+    --tok-null: light-dark(#be185d, #f9a8d4);
+    --tok-punc: var(--muted);
+  }
+
+  :root[data-cvd="on"] {
+    --tok-key: light-dark(#005ab5, #7dd3fc);
+    --tok-str: light-dark(#0072b2, #56b4e9);
+    --tok-num: light-dark(#c2410c, #fb923c);
+    --tok-bool: light-dark(#7c3aed, #c084fc);
+    --tok-null: light-dark(#9a3412, #fde047);
+  }
+}
+
+@layer components {
+  pre [data-tok="key"] {
+    color: var(--tok-key);
+  }
+  pre [data-tok="str"] {
+    color: var(--tok-str);
+  }
+  pre [data-tok="num"] {
+    color: var(--tok-num);
+  }
+  pre [data-tok="bool"] {
+    color: var(--tok-bool);
+  }
+  pre [data-tok="null"] {
+    color: var(--tok-null);
+  }
+  pre [data-tok="punc"] {
+    color: var(--tok-punc);
   }
 }

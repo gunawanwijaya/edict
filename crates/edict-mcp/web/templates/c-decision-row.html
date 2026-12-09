@@ -1,0 +1,17 @@
+<template id="c-decision-row">
+  <li data-row="decision">
+    <div data-gutter><code data-loc data-ref="loc"></code><span data-ref="switch"></span></div>
+    <div data-identity>
+      <strong data-ref="summary"></strong>
+      <div data-badges>
+        <span role="img" data-badge="icon" data-kind="decision" title="Decision" aria-label="Decision"
+          ><svg aria-hidden="true"><use href="#i-type-decision" /></svg></span
+        >
+        <data data-badge data-ref="seq"></data>
+        <time data-badge data-ref="ts"></time>
+      </div>
+    </div>
+    <div data-body><span data-muted data-ref="reason"></span></div>
+    <div data-ref="ops"></div>
+  </li>
+</template>

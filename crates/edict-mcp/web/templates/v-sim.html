@@ -1,0 +1,57 @@
+<template id="v-sim">
+  <div data-layout="split">
+    <article>
+      <div data-head>
+        <h2>Invoke Tool (POST /mcp)</h2>
+        <div data-head-actions>
+          <code data-ref="sim-latency"></code>
+          <button type="submit" form="sim-form" data-variant="primary" data-ref="sim-run">
+            <svg aria-hidden="true"><use href="#i-play" /></svg><span>Run tools/call</span>
+          </button>
+        </div>
+      </div>
+      <form id="sim-form" data-ref="sim-form">
+        <fieldset data-radio-group aria-label="Tool">
+          <div data-radio-list data-ref="sim-tools"></div>
+        </fieldset>
+        <p data-ref="sim-desc"></p>
+        <label>
+          <span>Arguments (JSON object)</span>
+          <div data-code-editor>
+            <pre aria-hidden="true" data-ref="sim-args-hl"></pre>
+            <textarea name="args" rows="8" spellcheck="false" data-ref="sim-args">{}</textarea>
+          </div>
+        </label>
+      </form>
+    </article>
+
+    <article>
+      <div data-head>
+        <h2>JSON-RPC Response</h2>
+        <output data-pill data-ref="sim-status">idle</output>
+      </div>
+      <div data-jsonl-list data-ref="sim-content" hidden></div>
+      <pre data-ref="sim-output"></pre>
+    </article>
+  </div>
+</template>
+
+<template id="c-tok"
+  ><span data-ref="tok"></span></template
+>
+
+<template id="c-jsonl-row">
+  <pre data-jsonl-row data-ref="row"></pre>
+</template>
+
+<template id="c-empty-code"
+  ><code data-ref="msg"></code></template
+>
+
+<template id="c-radio-pill">
+  <button type="button" aria-pressed="false" data-radio-pill data-ref="btn">
+    <svg aria-hidden="true" data-icon="off"><use href="#i-box" /></svg>
+    <svg aria-hidden="true" data-icon="on"><use href="#i-box-check" /></svg>
+    <span data-ref="label"></span>
+  </button>
+</template>

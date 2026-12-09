@@ -86,7 +86,7 @@ fn resolve_dashboard_path() -> Option<PathBuf> {
     [
         repo_cache.join("edict-mcp.html"),
         repo_cache.join("ui.min.html"),
-        repo_cache.join("index.min.html"),
+        repo_cache.join("edict-mcp-dashboard.html"),
     ]
     .into_iter()
     .find(|candidate| candidate.is_file())
@@ -262,7 +262,9 @@ fn handle_api_route(
             "mode": if ctx.stdio_mode { "stdio" } else { "http" },
             "mcp_http": !ctx.stdio_mode,
             "vcs": VcsKind::detect(ctx.project).as_str(),
-            "dirty": edict_dirty(ctx.project, ctx.edict_dir)
+            "dirty": edict_dirty(ctx.project, ctx.edict_dir),
+            "version": env!("CARGO_PKG_VERSION"),
+            "git_sha": std::process::Command::new("git").args(["rev-parse", "--short", "HEAD"]).current_dir(ctx.project).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
         })
         .to_string();
         respond_with_ct(req, Response::from_string(body), "application/json", None);

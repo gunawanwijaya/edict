@@ -1,50 +1,40 @@
 // @ts-check
 
-import { renderDiffHunk } from "./diff.js";
 import { h, signal } from "./dom.js";
 import { buildSim } from "./sim.js";
-import { discardStaged, stageAllPresets, stageComposerSubmit, state, THEME_ORDER } from "./state.js";
+import { stageAllPresets, stageComposerSubmit, state, THEME_ORDER } from "./state.js";
 import { buildOverview } from "./views.js";
-
-const ROW_TEMPLATES = {
-  law: '[0,"law","domain/rule-id","gate","^src/.*","^$","TODO","Short title","How to remediate"]',
-  gate: '[0,"gate","test-suite",["cargo","test","--quiet"],120]',
-  tool: '[0,"tool","my-tool","Describe tool",{"arg":"string"},["echo","{{arg}}"]]',
-};
 
 /**
  * @param {{
  *   onSave: () => void,
  *   onReload: () => void,
  *   onSimSubmit: (e: SubmitEvent) => void,
+ *   onSelectTool: (name: string) => void,
  * }} handlers
  */
 export function buildShell(handlers) {
   const s = state;
-  const stagedList = signal.derived([s.staged], () =>
-    Object.values(s.staged.get()).sort((a, b) => a.source.localeCompare(b.source) || a.line - b.line),
-  );
   const isLight = signal.derived([s.theme], () => s.theme.get() === "light");
   const isAuto = signal.derived([s.theme], () => s.theme.get() === "auto");
   const isDark = signal.derived([s.theme], () => s.theme.get() === "dark");
   const isOverview = signal.derived([s.tab], () => s.tab.get() === "overview");
   const isSim = signal.derived([s.tab], () => s.tab.get() === "sim");
+  const showTop = signal(false);
+  window.addEventListener("scroll", () => showTop.set(window.scrollY > 320), { passive: true });
 
-  return h("#shell", null, {
-    project: signal.derived([s.meta], () => s.meta.get().project || ""),
-    "canon-file": signal.derived([s.edict], () => s.edict.get().root_file || ".edict.jsonl"),
-    vcs: signal.derived([s.meta], () => `vcs: ${s.meta.get().vcs}`),
+  return h("#v-shell", null, {
+    project: signal.derived([s.meta], () => s.meta.get().project || "edict"),
+    "canon-file": signal.derived([s.edict], () => s.edict.get().root_file || ".edict-mcp.jsonl"),
     dirty: {
       hidden: signal.derived([s.meta], () => !s.meta.get().dirty),
-      "data-state": "warn",
-      text: "canon modified",
     },
     mode: {
       text: signal.derived([s.meta], () => `mcp: ${s.meta.get().mode}`),
       "data-state": signal.derived([s.meta], () => (s.meta.get().mcp_http ? "ok" : "off")),
     },
     "cvd-toggle": {
-      "aria-pressed": s.cvd,
+      "aria-checked": s.cvd,
       "data-active": s.cvd,
       on: { click: () => s.cvd.set(!s.cvd.get()) },
     },
@@ -78,20 +68,6 @@ export function buildShell(handlers) {
       tabindex: signal.derived([isDark], () => (isDark.get() ? 0 : -1)),
       on: { click: () => s.theme.set("dark") },
     },
-    "new-row": {
-      on: {
-        click: () =>
-          s.composer.set({
-            open: true,
-            mode: "insert",
-            source: s.edict.get().root_file || ".edict.jsonl",
-            line: 0,
-            origRaw: "",
-            raw: ROW_TEMPLATES.law,
-          }),
-      },
-    },
-    reload: { on: { click: handlers.onReload } },
     tablist: {
       on: {
         keydown: (/** @type {KeyboardEvent} */ e) => {
@@ -124,7 +100,7 @@ export function buildShell(handlers) {
     ),
     "seed-stage": { on: { click: stageAllPresets } },
     composer: {
-      hidden: signal.derived([s.composer], () => !s.composer.get().open),
+      hidden: signal.derived([s.composer], () => !s.composer.get().open || s.composer.get().mode === "replace"),
     },
     "comp-title": signal.derived([s.composer], () =>
       s.composer.get().mode === "replace" ? "Edit JSONL Row" : "Stage New JSONL Row",
@@ -150,35 +126,28 @@ export function buildShell(handlers) {
         },
       },
     },
-    "comp-preset-law": {
-      on: { click: () => s.composer.set({ ...s.composer.get(), raw: ROW_TEMPLATES.law }) },
-    },
-    "comp-preset-gate": {
-      on: { click: () => s.composer.set({ ...s.composer.get(), raw: ROW_TEMPLATES.gate }) },
-    },
-    "comp-preset-tool": {
-      on: { click: () => s.composer.set({ ...s.composer.get(), raw: ROW_TEMPLATES.tool }) },
-    },
     "comp-cancel": {
       on: { click: () => s.composer.set({ ...s.composer.get(), open: false }) },
     },
-    "stage-bar": {
-      hidden: signal.derived([stagedList], () => stagedList.get().length === 0),
-    },
-    "stage-count": signal.derived(
-      [stagedList],
-      () => `${stagedList.get().length} staged ${stagedList.get().length === 1 ? "change" : "changes"}`,
-    ),
-    "stage-msg": s.stageNote,
-    "stage-discard": { disabled: s.saving, on: { click: discardStaged } },
-    "stage-save": { disabled: s.saving, on: { click: handlers.onSave } },
-    "stage-save-label": signal.derived([s.edict], () => `Apply to ${s.edict.get().root_file || ".edict.jsonl"}`),
-    "stage-diff": signal.derived([stagedList], () =>
-      stagedList.get().map((e) => renderDiffHunk(e, new Set(stagedList.get().map((x) => x.source)).size > 1)),
-    ),
-    overview: buildOverview(),
-    sim: buildSim(handlers.onSimSubmit),
+    "v-overview": buildOverview(handlers.onSave),
+    "v-sim": buildSim(handlers.onSimSubmit, handlers.onSelectTool),
     "panel-overview": { hidden: isSim },
     "panel-sim": { hidden: isOverview },
+    "scroll-top": {
+      hidden: signal.derived([showTop], () => !showTop.get()),
+      on: { click: () => window.scrollTo({ top: 0, behavior: "smooth" }) },
+    },
+    "colophon-ver": signal.derived([s.meta], () => {
+      const m = s.meta.get();
+      const v = m.version ? `v${m.version}` : "v0.4";
+      return m.git_sha ? `${v} (${m.git_sha})` : v;
+    }),
+    "colophon-meta": signal.derived([s.meta, s.edict], () => {
+      const m = s.meta.get();
+      const d = s.edict.get();
+      const parts = [`vcs: ${m.vcs}`, d.schema || "builtin:v0"];
+      if (d.fingerprint) parts.push(`fp:${d.fingerprint.slice(0, 8)}`);
+      return parts.join(" · ");
+    }),
   });
 }

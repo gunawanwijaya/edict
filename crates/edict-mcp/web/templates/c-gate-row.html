@@ -1,0 +1,16 @@
+<template id="c-gate-row">
+  <li data-row="gate">
+    <div data-gutter><code data-loc data-ref="loc"></code><span data-ref="switch"></span></div>
+    <div data-identity>
+      <strong data-ref="id"></strong>
+      <div data-badges>
+        <span role="img" data-badge="icon" data-ref="kind-icon"
+          ><svg aria-hidden="true"><use data-ref="kind-use" href="#i-type-gate" /></svg></span
+        >
+        <data data-badge data-ref="kind"></data>
+      </div>
+    </div>
+    <div data-body><code data-ref="detail"></code></div>
+    <div data-ref="ops"></div>
+  </li>
+</template>

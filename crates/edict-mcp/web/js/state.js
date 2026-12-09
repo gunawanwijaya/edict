@@ -4,6 +4,7 @@ import { h, signal } from "./dom.js";
 
 /**
  * @typedef {"auto" | "dark" | "light"} ThemeMode
+ * @typedef {"categorized" | "sorted"} ViewMode
  * @typedef {import("./api.js").MetaResp} MetaResp
  * @typedef {import("./api.js").RowCoord} RowCoord
  * @typedef {import("./api.js").EdictResp} EdictResp
@@ -21,6 +22,17 @@ let insertSeq = 1;
 /** @type {readonly ThemeMode[]} */
 export const THEME_ORDER = ["light", "auto", "dark"];
 export const SHORTCUT_LABEL = /Mac|iPhone|iPad/.test(navigator.userAgent ?? "") ? "⌘K" : "Ctrl K";
+
+/** @type {Record<string, string>} */
+export const ROW_TEMPLATES = {
+  law: '[0,"law","domain/rule-id","gate","^src/.*","^$","TODO","Short title","How to remediate"]',
+  gate: '[0,"gate","test-suite",["cargo","test","--quiet"],120]',
+  ratchet: '[0,"ratchet","bytes","crates/edict-mcp/src",20480]',
+  fact: '[0,"fact","cov.lines_bps",7000,10000]',
+  tool: '[0,"tool","my-tool","Describe tool",{"arg":"string"},["echo","{{arg}}"]]',
+  upstream: '[0,"upstream","my-mcp","Upstream MCP",["npx","-y","@scope/mcp"],["tool_name"]]',
+  decision: '[0,"decision",1,"Short summary","Why this choice","Tradeoffs","2026-12-09"]',
+};
 
 /** @returns {ThemeMode} */
 function readTheme() {
@@ -54,6 +66,7 @@ function allRows(d) {
     ...(d.laws ?? []),
     ...(d.gates ?? []),
     ...(d.ratchets ?? []),
+    ...(d.facts ?? []),
     ...(d.tools ?? []),
     ...(d.upstreams ?? []),
     ...(d.decisions ?? []),
@@ -92,10 +105,22 @@ export function restoreSavedStaged(data) {
   }
 }
 
+const TAB_KEY = "edict.tab";
+
+/** @returns {"overview" | "sim"} */
+function loadTab() {
+  try {
+    return localStorage.getItem(TAB_KEY) === "sim" ? "sim" : "overview";
+  } catch {
+    return "overview";
+  }
+}
+
 export const state = {
   theme: signal(readTheme()),
   cvd: signal(readCvd()),
-  tab: signal(/** @type {"overview" | "sim"} */ ("overview")),
+  tab: signal(loadTab()),
+  viewMode: signal(/** @type {ViewMode} */ ("categorized")),
   query: signal(""),
   meta: signal(
     /** @type {MetaResp} */ ({
@@ -109,10 +134,11 @@ export const state = {
   edict: signal(
     /** @type {EdictResp} */ ({
       schema: "",
-      root_file: ".edict.jsonl",
+      root_file: ".edict-mcp.jsonl",
       laws: [],
       gates: [],
       ratchets: [],
+      facts: [],
       tools: [],
       upstreams: [],
       decisions: [],
@@ -124,7 +150,7 @@ export const state = {
     /** @type {ComposerState} */ ({
       open: false,
       mode: "insert",
-      source: ".edict.jsonl",
+      source: ".edict-mcp.jsonl",
       line: 0,
       origRaw: "",
       raw: "",
@@ -169,7 +195,7 @@ function commitStaged(nextMap) {
   writeSavedStaged(state.edict.get().fingerprint ?? "", nextMap);
 }
 
-const activeRoot = () => state.edict.get().root_file ?? ".edict.jsonl";
+const activeRoot = () => state.edict.get().root_file ?? ".edict-mcp.jsonl";
 
 /** @param {RowCoord} row @param {number} next */
 export function stageRow(row, next) {
@@ -218,6 +244,28 @@ export function stageDeleteRow(row) {
       line: row.line,
       raw: row.raw,
     };
+  commitStaged(cur);
+}
+
+/**
+ * Stage an insert (positional when insertLine >= 2, append-only when 0).
+ * @param {string} rawText
+ * @param {number} [insertLine]
+ */
+export function stageInsertRow(rawText, insertLine = 0) {
+  const trimmed = rawText.trim();
+  if (!trimmed.startsWith("[")) return state.stageNote.set("Row must start with [0, or [1,");
+  const cur = { ...state.staged.get() };
+  const key = insertLine >= 2 ? `ins:${insertLine}:${insertSeq++}` : `ins:${insertSeq++}`;
+  cur[key] = {
+    key,
+    op: "insert",
+    source: activeRoot(),
+    line: insertLine >= 2 ? insertLine : 999999 + insertSeq,
+    ...(insertLine >= 2 ? { insertLine } : {}),
+    raw: trimmed,
+    nextRaw: trimmed,
+  };
   commitStaged(cur);
 }
 
@@ -284,7 +332,7 @@ export function renderSwitch(row, label) {
   });
   const isStaged = signal.derived([state.staged], () => Boolean(state.staged.get()[key]));
   const isOn = signal.derived([eff], () => eff.get() === 1);
-  return h("#io-switch", {
+  return h("#c-io-switch", {
     "aria-label": `Toggle ${label}`,
     "aria-checked": isOn,
     "data-active": isOn,
@@ -292,3 +340,9 @@ export function renderSwitch(row, label) {
     on: { click: () => stageRow(row, eff.get() === 1 ? 0 : 1) },
   });
 }
+
+state.tab.sub((v) => {
+  try {
+    localStorage.setItem(TAB_KEY, v);
+  } catch {}
+});

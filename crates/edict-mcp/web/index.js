@@ -1,7 +1,7 @@
 // @ts-check
 
 import { fetchEdict, fetchMeta, postRpc, postSave } from "./js/api.js";
-import { h, loadTemplates } from "./js/dom.js";
+import { loadTemplates } from "./js/dom.js";
 import { initRum } from "./js/rum.js";
 import { buildShell } from "./js/shell.js";
 import { bindGlobalKeys } from "./js/sim.js";
@@ -19,9 +19,13 @@ export const edict = {
       state.argsText.set("{}");
       return;
     }
-    /** @type {Record<string, string>} */
+    /** @type {Record<string, unknown>} */
     const sample = {};
-    for (const k of Object.keys(props)) sample[k] = "";
+    for (const k of Object.keys(props)) {
+      const t = props[k]?.type;
+      sample[k] =
+        t === "array" ? [] : t === "object" ? {} : t === "boolean" ? false : t === "integer" || t === "number" ? 0 : "";
+    }
     state.argsText.set(JSON.stringify(sample, null, 2));
   },
 
@@ -57,11 +61,31 @@ export const edict = {
     try {
       const payload = entries.map((e) => {
         if (e.op === "insert")
-          return { op: /** @type {const} */ ("insert"), source: e.source, raw: e.nextRaw || e.raw };
+          return {
+            op: /** @type {const} */ ("insert"),
+            source: e.source,
+            ...(e.insertLine ? { line: e.insertLine } : {}),
+            raw: e.nextRaw || e.raw,
+          };
         if (e.op === "replace")
-          return { op: /** @type {const} */ ("replace"), source: e.source, line: e.line, raw: e.nextRaw || e.raw };
-        if (e.op === "delete") return { op: /** @type {const} */ ("delete"), source: e.source, line: e.line };
-        return { op: /** @type {const} */ ("toggle"), source: e.source, line: e.line, toggle: e.next ?? 0 };
+          return {
+            op: /** @type {const} */ ("replace"),
+            source: e.source,
+            line: e.line,
+            raw: e.nextRaw || e.raw,
+          };
+        if (e.op === "delete")
+          return {
+            op: /** @type {const} */ ("delete"),
+            source: e.source,
+            line: e.line,
+          };
+        return {
+          op: /** @type {const} */ ("toggle"),
+          source: e.source,
+          line: e.line,
+          toggle: e.next ?? 0,
+        };
       });
       const { ok, status, data } = await postSave(state.edict.get().fingerprint || "", payload);
       if (!ok || data.error) {
@@ -92,8 +116,12 @@ export const edict = {
       state.sim.set({ status: "error", latency: "", output: String(err) });
       return;
     }
-    state.sim.set({ status: "running", latency: "", output: "Running tools/call..." });
-    const { ms, payload, data } = await postRpc("tools/call", {
+    state.sim.set({
+      status: "running",
+      latency: "",
+      output: "Running tools/call...",
+    });
+    const { ms, data } = await postRpc("tools/call", {
       name: state.selectedTool.get(),
       arguments: args,
     });
@@ -101,7 +129,7 @@ export const edict = {
     state.sim.set({
       status: isErr ? "error" : "ok",
       latency: `${ms} ms`,
-      output: JSON.stringify({ request: payload, response: data }, null, 2),
+      output: JSON.stringify(data, null, 2),
     });
   },
 
@@ -125,17 +153,9 @@ export const edict = {
         onSave: () => void edict.saveStaged(),
         onReload: () => void edict.load(),
         onSimSubmit: (e) => void edict.submitSim(e),
+        onSelectTool: (name) => edict.selectTool(name),
       }),
     );
-
-    h('[data-ref="sim-tool"]', {
-      value: s.selectedTool,
-      on: {
-        change: (/** @type {Event} */ e) => {
-          if (e.target instanceof HTMLSelectElement) edict.selectTool(e.target.value);
-        },
-      },
-    });
   },
 };
 

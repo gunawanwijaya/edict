@@ -96,5 +96,5 @@ if want edict-mcp; then
   mcp_facts="$(printf 'bytes.max,%s\nfmt.exit,%s\nclippy.exit,%s\ncov.lines_bps,%s\n' \
     "$mcp_max_bytes" "$mcp_fmt_rc" "$mcp_clippy_rc" "$mcp_cov_bps")"
 
-  printf '%s\n' "$mcp_facts" | $MCP_BIN "$ROOT/.edict.jsonl" --ci
+  printf '%s\n' "$mcp_facts" | $MCP_BIN "$ROOT/.edict-mcp.jsonl" --ci
 fi

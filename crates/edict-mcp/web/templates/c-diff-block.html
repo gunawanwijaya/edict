@@ -1,0 +1,17 @@
+<template id="c-diff-block">
+  <figure data-hunk="block">
+    <figcaption data-ref="loc"></figcaption>
+    <div data-line="old">
+      <span data-sign>-</span
+      ><code data-code
+        ><span data-ref="pre-old"></span><del data-ref="old"></del><span data-ctx data-ref="post-old"></span></code
+      >
+    </div>
+    <div data-line="next">
+      <span data-sign>+</span
+      ><code data-code
+        ><span data-ref="pre-next"></span><ins data-ref="next"></ins><span data-ctx data-ref="post-next"></span></code
+      >
+    </div>
+  </figure>
+</template>

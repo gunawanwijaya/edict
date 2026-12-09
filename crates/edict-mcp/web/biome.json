@@ -1,6 +1,6 @@
 {
   "$schema": "https://biomejs.dev/schemas/latest/schema.json",
-  "root": true,
+  "root": false,
   "files": {
     "includes": ["**/*.js", "**/*.mjs", "**/*.css", "**/*.html", "**/*.json"]
   },

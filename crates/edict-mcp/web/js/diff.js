@@ -3,7 +3,7 @@
 import { h } from "./dom.js";
 
 /**
- * @typedef {{ key: string, op: "toggle" | "replace" | "insert" | "delete", source: string, line: number, orig?: number, next?: number, raw: string, nextRaw?: string }} StagedEdit
+ * @typedef {{ key: string, op: "toggle" | "replace" | "insert" | "delete", source: string, line: number, insertLine?: number, orig?: number, next?: number, raw: string, nextRaw?: string }} StagedEdit
  */
 
 const DIFF_CHARS_MAX = 120;
@@ -37,8 +37,8 @@ export function splitDiff(before, after) {
  */
 export function renderDiffHunk(edit, multiFile) {
   if (edit.op === "insert") {
-    return h("#diff-inline", null, {
-      loc: "+new",
+    return h("#c-diff-inline", null, {
+      loc: edit.insertLine ? `+:${edit.insertLine}` : "+new",
       pre: "",
       old: "",
       next: edit.nextRaw || edit.raw,
@@ -47,7 +47,7 @@ export function renderDiffHunk(edit, multiFile) {
   }
   if (edit.op === "delete") {
     const loc = `${edit.source}:${edit.line}`;
-    return h("#diff-inline", null, {
+    return h("#c-diff-inline", null, {
       loc,
       pre: "",
       old: edit.raw,
@@ -61,7 +61,7 @@ export function renderDiffHunk(edit, multiFile) {
   const loc = multiFile ? `${edit.source}:${edit.line}` : `:${edit.line}`;
 
   if (diffLen <= DIFF_CHARS_MAX) {
-    return h("#diff-inline", null, {
+    return h("#c-diff-inline", null, {
       loc,
       pre,
       old: oldMid,
@@ -69,7 +69,7 @@ export function renderDiffHunk(edit, multiFile) {
       post,
     });
   }
-  return h("#diff-block", null, {
+  return h("#c-diff-block", null, {
     loc: `${edit.source}:${edit.line}`,
     "pre-old": pre,
     old: oldMid,

@@ -11,7 +11,7 @@ name = "exert-mcp"
 path = "src/main.rs"
 
 [dependencies]
-exert = { path = "../exert", default-features = false, features = ["std"] }
+exert = { version = "0.4.0", path = "../exert", default-features = false, features = ["std"] }
 ignore = "0.4"
 regex = "1.13"
 serde = { version = "1.0", features = ["derive"] }

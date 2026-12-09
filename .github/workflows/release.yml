@@ -190,16 +190,13 @@ jobs:
           cp target/wasm32-unknown-unknown/release/exert.wasm stage/
           tar -czf "out/${{ matrix.artifact_name }}.tar.gz" -C stage .
 
-      - name: Build & package no_std MCU bundle (.a staticlib + .rlib)
+      - name: Build & package no_std MCU bundle (.rlib)
         if: matrix.kind == 'mcu-core'
         shell: bash
         run: |
           mkdir -p stage out
-          cargo rustc --release --target ${{ matrix.rust_target }} -p exert --lib --no-default-features --features csv --crate-type staticlib,rlib
-          REL="target/${{ matrix.rust_target }}/release"
-          for f in "$REL"/libexert.a "$REL"/libexert.rlib; do
-            [ -f "$f" ] && cp "$f" stage/
-          done
+          cargo rustc --release --target ${{ matrix.rust_target }} -p exert --lib --no-default-features --features csv --crate-type rlib
+          cp "target/${{ matrix.rust_target }}/release/libexert.rlib" stage/
           tar -czf "out/${{ matrix.artifact_name }}.tar.gz" -C stage .
 
       - name: Upload packaged release archive

@@ -83,7 +83,7 @@ if want edict-mcp; then
   done
 
   if cargo fmt -p edict-mcp -- --check >/dev/null 2>&1 \
-    && (cd "$ROOT/crates/edict-mcp/web" && "$BIOME_BIN" check . >/dev/null 2>&1); then
+    && "$BIOME_BIN" check --config-path "$ROOT/crates/edict-mcp/web/biome.json" "$ROOT/crates/edict-mcp/web" >/dev/null 2>&1; then
     mcp_fmt_rc=0
   else
     mcp_fmt_rc=1

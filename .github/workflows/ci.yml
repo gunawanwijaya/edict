@@ -142,7 +142,7 @@ jobs:
 
       - name: Pack UI & enforce .edict-mcp-web.jsonl laws
         run: |
-          make ui
+          make ui .cache/bin/biome
           (cd crates/edict-mcp/web && "$GITHUB_WORKSPACE/.cache/bin/biome" check .)
           cargo run -q -p edict-mcp -- check .edict-mcp-web.jsonl --ci
 

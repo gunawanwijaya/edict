@@ -48,6 +48,10 @@
             ><code data-ref="stage-msg">Draft saved locally</code>
           </div>
           <div data-group="stage-actions">
+            <button type="button" data-ref="stage-dry-run">
+              <svg aria-hidden="true"><use href="#i-play" /></svg
+              ><span data-ref="stage-dry-run-label">Dry-Run Staged</span>
+            </button>
             <button type="button" data-ref="stage-discard">
               <svg aria-hidden="true"><use href="#i-undo" /></svg><span>Discard</span>
             </button>
@@ -56,6 +60,14 @@
               <span data-ref="stage-save-label">Apply to .edict-mcp.jsonl</span>
             </button>
           </div>
+        </div>
+        <div data-stage-dryrun-result data-ref="stage-dryrun-result" role="status" hidden>
+          <div data-stage-dryrun-head>
+            <span data-badge data-ref="stage-dryrun-badge"></span>
+            <strong data-ref="stage-dryrun-status"></strong>
+            <span data-muted data-ref="stage-dryrun-summary"></span>
+          </div>
+          <pre data-ref="stage-dryrun-body"></pre>
         </div>
         <div data-diff data-ref="stage-diff"></div>
       </aside>

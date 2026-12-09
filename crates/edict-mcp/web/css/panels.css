@@ -115,6 +115,30 @@
       }
     }
 
+    [data-stage-dryrun-result] {
+      display: flex;
+      flex-direction: column;
+      gap: 0.3rem;
+      padding: 0.45rem 0.6rem;
+      border-radius: var(--radius);
+      border: var(--hairline) solid var(--border);
+      background: var(--bg);
+      font-size: 0.8rem;
+
+      &[hidden] {
+        display: none;
+      }
+
+      & pre {
+        margin: 0;
+        max-height: 16dvh;
+        overflow: auto;
+        white-space: pre-wrap;
+        word-break: break-word;
+        font-size: 0.78rem;
+      }
+    }
+
     [data-diff] {
       display: flex;
       flex-direction: column;

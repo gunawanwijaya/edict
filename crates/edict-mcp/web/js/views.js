@@ -2,12 +2,13 @@
 
 import { renderDiffHunk } from "./diff.js";
 import { h, signal } from "./dom.js";
-import { buildRowEditor } from "./row-edit.js";
+import { buildRowEditor, hasUnsavedRowEdit } from "./row-edit.js";
 import { focusFilter } from "./sim.js";
 import {
   discardStaged,
   ROW_TEMPLATES,
   renderSwitch,
+  runDryRunStaged,
   SHORTCUT_LABEL,
   stageComposerSubmit,
   stageDeleteRow,
@@ -32,6 +33,9 @@ function renderRowOps(row) {
         click: () => {
           const cur = state.composer.get();
           const sameRow = cur.open && cur.mode === "replace" && cur.source === row.source && cur.line === row.line;
+          if (cur.open && hasUnsavedRowEdit(document)) {
+            if (!window.confirm("Discard un-staged inline edits?")) return;
+          }
           if (sameRow) {
             state.composer.set({ ...cur, open: false });
             return;
@@ -307,6 +311,11 @@ export function buildOverview(onSave) {
   const stagedList = signal.derived([s.staged], () =>
     Object.values(s.staged.get()).sort((a, b) => a.source.localeCompare(b.source) || a.line - b.line),
   );
+  const dryRunRunning = signal.derived([s.stageDryRun], () => s.stageDryRun.get().running);
+  const dryRunHidden = signal.derived(
+    [s.stageDryRun],
+    () => !s.stageDryRun.get().status && !s.stageDryRun.get().detail,
+  );
   const filterFocused = signal(false);
   const isSorted = signal.derived([s.viewMode], () => s.viewMode.get() === "sorted");
   const isCat = signal.derived([s.viewMode], () => s.viewMode.get() === "categorized");
@@ -456,6 +465,24 @@ export function buildOverview(onSave) {
       () => `${stagedList.get().length} staged ${stagedList.get().length === 1 ? "change" : "changes"}`,
     ),
     "stage-msg": s.stageNote,
+    "stage-dry-run": {
+      disabled: signal.derived([s.saving, dryRunRunning], () => Boolean(s.saving.get()) || dryRunRunning.get()),
+      on: { click: runDryRunStaged },
+    },
+    "stage-dry-run-label": signal.derived([dryRunRunning], () =>
+      dryRunRunning.get() ? "Dry-Running..." : "Dry-Run Staged",
+    ),
+    "stage-dryrun-result": {
+      hidden: dryRunHidden,
+      "data-state": signal.derived([s.stageDryRun], () => s.stageDryRun.get().state),
+    },
+    "stage-dryrun-badge": {
+      text: signal.derived([s.stageDryRun], () => s.stageDryRun.get().badge),
+      "data-state": signal.derived([s.stageDryRun], () => s.stageDryRun.get().state),
+    },
+    "stage-dryrun-status": signal.derived([s.stageDryRun], () => s.stageDryRun.get().status),
+    "stage-dryrun-summary": signal.derived([s.stageDryRun], () => s.stageDryRun.get().summary),
+    "stage-dryrun-body": signal.derived([s.stageDryRun], () => s.stageDryRun.get().detail),
     "stage-discard": { disabled: s.saving, on: { click: discardStaged } },
     "stage-save": { disabled: s.saving, on: { click: onSave } },
     "stage-save-label": signal.derived([s.edict], () => `Apply to ${s.edict.get().root_file || ".edict-mcp.jsonl"}`),

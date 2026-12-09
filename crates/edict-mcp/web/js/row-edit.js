@@ -73,12 +73,27 @@ function resolveSchema(tuple) {
 }
 
 /**
- * Coerce a string back to a number/boolean if the original slot held one.
+ * Coerce a string back to an array, number, or boolean matching the original slot value.
  * @param {string} raw
  * @param {unknown} prev
  * @returns {unknown}
  */
 function coerceSlot(raw, prev) {
+  if (Array.isArray(prev)) {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith("[")) {
+      try {
+        const arr = JSON.parse(trimmed);
+        if (Array.isArray(arr)) return arr.map((item) => String(item));
+      } catch {}
+    }
+    return trimmed
+      ? trimmed
+          .split(/\s*,\s*|\s+/)
+          .map((part) => part.trim())
+          .filter(Boolean)
+      : [];
+  }
   if (typeof prev === "number" && raw.trim() !== "" && !Number.isNaN(Number(raw))) {
     return Number(raw);
   }
@@ -86,6 +101,26 @@ function coerceSlot(raw, prev) {
     return raw === "true";
   }
   return raw;
+}
+
+/**
+ * Check whether an inline row editor form currently has un-staged edits.
+ * @param {ParentNode | null | undefined} root
+ * @returns {boolean}
+ */
+export function hasUnsavedRowEdit(root) {
+  const form =
+    root instanceof Element && root.matches("form[data-row-edit]")
+      ? root
+      : root?.querySelector?.("form[data-row-edit]");
+  if (!(form instanceof HTMLFormElement)) return false;
+  const rawEl = form.querySelector('textarea[name="raw"]');
+  if (rawEl instanceof HTMLTextAreaElement) {
+    const initRaw = rawEl.dataset.initialRaw ?? "";
+    if (rawEl.value !== initRaw) return true;
+  }
+  const errEl = form.querySelector('[data-ref="error"]');
+  return errEl instanceof HTMLElement && !errEl.hidden && Boolean(errEl.textContent?.trim());
 }
 
 /**
@@ -159,6 +194,7 @@ export function buildRowEditor({ line, rawJsonl, onStage, onCancel }) {
   };
 
   /** @param {Event} e */
+  /** @param {Event} e */
   const handleSubmit = (e) => {
     e.preventDefault();
     if (rawMode.get()) {
@@ -207,8 +243,7 @@ export function buildRowEditor({ line, rawJsonl, onStage, onCancel }) {
       },
     });
   });
-
-  return h("#c-row-edit", null, {
+  const formNode = h("#c-row-edit", null, {
     form: {
       on: {
         submit: handleSubmit,
@@ -233,6 +268,7 @@ export function buildRowEditor({ line, rawJsonl, onStage, onCancel }) {
     },
     "raw-hl": signal.derived([rawText], () => [highlightJson(rawText.get())]),
     raw: {
+      "data-initial-raw": rawJsonl,
       value: rawText,
       on: {
         input: (/** @type {Event} */ e) => {
@@ -260,4 +296,20 @@ export function buildRowEditor({ line, rawJsonl, onStage, onCancel }) {
       on: { click: onCancel },
     },
   });
+
+  const formEl = formNode.querySelector("form[data-row-edit]");
+  if (formEl instanceof HTMLFormElement) {
+    formEl.addEventListener(
+      "keydown",
+      (/** @type {KeyboardEvent} */ e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          onCancel();
+        }
+      },
+      { capture: true },
+    );
+  }
+  return formNode;
 }

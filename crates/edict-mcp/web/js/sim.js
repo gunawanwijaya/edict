@@ -215,3 +215,70 @@ export function buildSim(onSubmit, onSelectTool) {
     "sim-output": signal.derived([s.sim], () => [highlightJson(s.sim.get().output)]),
   });
 }
+
+/**
+ * Build starter JSON arguments from an MCP tool inputSchema.
+ * @param {import("./api.js").McpTool | undefined} tool
+ * @returns {string}
+ */
+export function buildStarterArgsForTool(tool) {
+  const props = tool?.inputSchema?.properties;
+  if (!props || typeof props !== "object") return "{}";
+  /** @type {Record<string, unknown>} */
+  const sample = {};
+  for (const [k, schema] of Object.entries(props)) {
+    const ty = schema && typeof schema === "object" && "type" in schema ? String(schema.type) : "string";
+    if (ty === "array") sample[k] = [];
+    else if (ty === "integer" || ty === "number") sample[k] = 1;
+    else if (ty === "boolean") sample[k] = false;
+    else if (ty === "object") sample[k] = {};
+    else sample[k] = "";
+  }
+  return JSON.stringify(sample, null, 2);
+}
+
+/**
+ * Copy simulator output text to clipboard if available.
+ * @param {string} text
+ * @returns {Promise<boolean>}
+ */
+export async function copySimOutput(text) {
+  if (!text) return false;
+  try {
+    await navigator.clipboard?.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Attach starter-args reset and output copy handlers to a rendered simulator container.
+ * @param {ParentNode | null | undefined} root
+ * @param {{
+ *   getSelectedTool: () => import("./api.js").McpTool | undefined,
+ *   setArgsText: (val: string) => void,
+ *   getOutputText: () => string,
+ * }} opts
+ */
+export function bindSimulatorExtras(root, { getSelectedTool, setArgsText, getOutputText }) {
+  if (!root) return;
+  const resetBtn = root.querySelector('[data-ref="sim-reset-args"]');
+  if (resetBtn instanceof HTMLElement && !resetBtn.dataset.wired) {
+    resetBtn.dataset.wired = "1";
+    resetBtn.addEventListener("click", () => {
+      setArgsText(buildStarterArgsForTool(getSelectedTool()));
+    });
+  }
+  const copyBtn = root.querySelector('[data-ref="sim-copy"]');
+  const statusEl = root.querySelector('[data-ref="sim-copy-status"]');
+  if (copyBtn instanceof HTMLElement && !copyBtn.dataset.wired) {
+    copyBtn.dataset.wired = "1";
+    copyBtn.addEventListener("click", async () => {
+      const ok = await copySimOutput(getOutputText());
+      if (statusEl instanceof HTMLElement) {
+        statusEl.textContent = ok ? "Copied" : "Copy unavailable";
+      }
+    });
+  }
+}

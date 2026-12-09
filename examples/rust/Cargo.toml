@@ -1,8 +1,8 @@
 [package]
-name = "edict-example-domain"
+name = "exert-example-domain"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
 [dependencies]
-edict = { path = "../../crates/edict", default-features = false, features = ["std", "csv"] }
+exert = { path = "../../crates/exert", default-features = false, features = ["std", "csv"] }

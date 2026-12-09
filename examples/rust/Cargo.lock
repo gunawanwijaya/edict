@@ -3,12 +3,12 @@
 version = 4
 
 [[package]]
-name = "edict"
+name = "exert"
 version = "0.4.0"
 
 [[package]]
-name = "edict-example-domain"
+name = "exert-example-domain"
 version = "0.1.0"
 dependencies = [
- "edict",
+ "exert",
 ]

@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
-use edict::{
-    op_equal, op_within, validate, BareOps, Edge, EdictErr, EdictResult, GraphStore, HotEngine,
+use exert::{
+    op_equal, op_within, validate, BareOps, Edge, ExertErr, ExertResult, GraphStore, HotEngine,
     MemStore, NodeKind, NodeRow, RunStatus, StepInput, Validator, HARD_MAX_LOOPS,
 };
 
@@ -54,14 +54,14 @@ impl BareOps<DomainFact> for DomainRule {
 struct DomainMux;
 
 impl Validator<DomainRule, DomainFact, String> for DomainMux {
-    fn validate(&self, op: &str, rule: &DomainRule, fact: &DomainFact) -> EdictResult<String> {
+    fn validate(&self, op: &str, rule: &DomainRule, fact: &DomainFact) -> ExertResult<String> {
         match validate(op, rule, fact) {
-            Err(EdictErr { code: 404, .. }) => match (op, rule, fact) {
+            Err(ExertErr { code: 404, .. }) => match (op, rule, fact) {
                 ("unit.scale", DomainRule::RequiredScale(exp), DomainFact::Unit(u)) => {
                     if u.scale == *exp {
                         Ok(String::from(fact))
                     } else {
-                        Err(EdictErr {
+                        Err(ExertErr {
                             code: 21,
                             err: "E_BAD_SCALE",
                             resp: Some(String::from(fact)),
@@ -72,14 +72,14 @@ impl Validator<DomainRule, DomainFact, String> for DomainMux {
                     if bits & mask == *mask {
                         Ok(String::from(fact))
                     } else {
-                        Err(EdictErr {
+                        Err(ExertErr {
                             code: 22,
                             err: "E_MISSING_FLAGS",
                             resp: Some(String::from(fact)),
                         })
                     }
                 }
-                _ => Err(EdictErr {
+                _ => Err(ExertErr {
                     code: 404,
                     err: "E_UNKNOWN_OP",
                     resp: None,

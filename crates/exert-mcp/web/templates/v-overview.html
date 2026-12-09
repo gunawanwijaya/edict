@@ -1,0 +1,211 @@
+<template id="v-overview">
+  <div data-command-dock>
+    <div data-toolbar>
+      <search data-filterbar>
+        <svg aria-hidden="true">
+          <use href="#i-search" />
+        </svg>
+        <input
+          type="search"
+          name="filter"
+          placeholder="Filter laws, gates, facts, tools, upstreams, decisions..."
+          autocomplete="off"
+          spellcheck="false"
+          aria-label="Filter governance rows"
+          data-ref="filter-input"
+        >
+        <output data-pill data-ref="filter-count" hidden></output>
+        <kbd data-ref="filter-kbd">Ctrl K</kbd>
+      </search>
+      <fieldset aria-label="Row layout" data-segmented="icon" data-ref="view-group">
+        <button
+          type="button"
+          aria-pressed="true"
+          aria-label="Categorized view"
+          title="Categorized view"
+          data-active
+          data-ref="view-categorized"
+        >
+          <svg aria-hidden="true"><use href="#i-view-cat" /></svg>
+        </button>
+        <button
+          type="button"
+          aria-pressed="false"
+          aria-label="Sorted :N view"
+          title="Sorted :N view"
+          data-ref="view-sorted"
+        >
+          <svg aria-hidden="true"><use href="#i-view-sort" /></svg>
+        </button>
+      </fieldset>
+    </div>
+
+    <div data-stage-curtain data-ref="stage-bar" hidden>
+      <aside data-stagebar>
+        <div data-stage-head>
+          <div>
+            <strong data-ref="stage-count">0 staged changes</strong
+            ><code data-ref="stage-msg">Draft saved locally</code>
+          </div>
+          <div data-group="stage-actions">
+            <button type="button" data-ref="stage-dry-run">
+              <svg aria-hidden="true"><use href="#i-play" /></svg
+              ><span data-ref="stage-dry-run-label">Dry-Run Staged</span>
+            </button>
+            <button type="button" data-ref="stage-discard">
+              <svg aria-hidden="true"><use href="#i-undo" /></svg><span>Discard</span>
+            </button>
+            <button type="button" data-variant="primary" title="Apply staged edits (Ctrl+Enter)" data-ref="stage-save">
+              <svg aria-hidden="true"><use href="#i-check" /></svg>
+              <span data-ref="stage-save-label">Apply to .exert-mcp.jsonl</span>
+            </button>
+          </div>
+        </div>
+        <div data-stage-dryrun-result data-ref="stage-dryrun-result" role="status" hidden>
+          <div data-stage-dryrun-head>
+            <span data-badge data-ref="stage-dryrun-badge"></span>
+            <strong data-ref="stage-dryrun-status"></strong>
+            <span data-muted data-ref="stage-dryrun-summary"></span>
+          </div>
+          <pre data-ref="stage-dryrun-body"></pre>
+        </div>
+        <div data-diff data-ref="stage-diff"></div>
+      </aside>
+    </div>
+  </div>
+
+  <div data-layout="stats">
+    <article><small>Total Lines</small><data data-metric data-ref="stat-lines">0</data></article>
+    <article><small>Active Laws</small><data data-metric data-ref="stat-laws">0</data></article>
+    <article><small>Active Gates</small><data data-metric data-ref="stat-gates">0</data></article>
+    <article><small>Active Facts</small><data data-metric data-ref="stat-facts">0</data></article>
+    <article><small>Active Tools</small><data data-metric data-ref="stat-tools">0</data></article>
+    <article><small>Upstreams</small><data data-metric data-ref="stat-upstreams">0</data></article>
+  </div>
+
+  <aside role="status" data-ref="filter-empty" hidden>
+    <strong data-ref="filter-empty-msg">No matching rows.</strong><span>Press <code>Esc</code> to clear.</span>
+  </aside>
+
+  <article data-ref="card-sorted" hidden>
+    <div data-head>
+      <div data-head-title>
+        <span role="img" data-badge="icon" title="Sorted :N" aria-label="Sorted :N"
+          ><svg aria-hidden="true"><use href="#i-view-sort" /></svg></span
+        >
+        <h2>All Rows</h2>
+      </div>
+      <code>file line order (:2..:N) — click any edge to insert</code>
+    </div>
+    <ul data-list data-ref="list-sorted"></ul>
+  </article>
+
+  <article data-ref="card-laws">
+    <div data-head>
+      <div data-head-title>
+        <span role="img" data-badge="icon" data-kind="law" title="Laws" aria-label="Laws"
+          ><svg aria-hidden="true"><use href="#i-type-law" /></svg></span
+        >
+        <h2>Laws</h2>
+      </div>
+      <code>static regex rules</code>
+    </div>
+    <ul data-list data-ref="tbody-laws"></ul>
+  </article>
+  <article data-ref="card-gates">
+    <div data-head>
+      <div data-head-title>
+        <span role="img" data-badge="icon" data-kind="gate" title="Gates & Ratchets" aria-label="Gates & Ratchets"
+          ><svg aria-hidden="true"><use href="#i-type-gate" /></svg></span
+        >
+        <h2>Gates &amp; Ratchets</h2>
+      </div>
+      <code>read-only worktree verified</code>
+    </div>
+    <ul data-list data-ref="tbody-gates"></ul>
+  </article>
+  <article data-ref="card-facts">
+    <div data-head>
+      <div data-head-title>
+        <span role="img" data-badge="icon" data-kind="fact" title="CI Facts" aria-label="CI Facts"
+          ><svg aria-hidden="true"><use href="#i-type-fact" /></svg></span
+        >
+        <h2>CI Facts</h2>
+      </div>
+      <code>stdin numeric bounds</code>
+    </div>
+    <ul data-list data-ref="tbody-facts"></ul>
+  </article>
+  <article data-ref="card-tools">
+    <div data-head>
+      <div data-head-title>
+        <span role="img" data-badge="icon" data-kind="tool" title="MCP Tools" aria-label="MCP Tools"
+          ><svg aria-hidden="true"><use href="#i-type-tool" /></svg></span
+        >
+        <h2>MCP Tools</h2>
+      </div>
+      <code>JSON-RPC 2.0 exposed</code>
+    </div>
+    <ul data-list data-ref="tbody-tools"></ul>
+  </article>
+  <article data-ref="card-upstreams">
+    <div data-head>
+      <div data-head-title>
+        <span role="img" data-badge="icon" data-kind="upstream" title="MCP Upstreams" aria-label="MCP Upstreams"
+          ><svg aria-hidden="true"><use href="#i-type-upstream" /></svg></span
+        >
+        <h2>MCP Upstreams</h2>
+      </div>
+      <code>stdio proxy + conformance hint</code>
+    </div>
+    <ul data-list data-ref="tbody-upstreams"></ul>
+  </article>
+  <article data-ref="card-decisions">
+    <div data-head>
+      <div data-head-title>
+        <span role="img" data-badge="icon" data-kind="decision" title="Decision Log" aria-label="Decision Log"
+          ><svg aria-hidden="true"><use href="#i-type-decision" /></svg></span
+        >
+        <h2>Decision Log</h2>
+      </div>
+      <code>append-only</code>
+    </div>
+    <ul data-list data-ref="tbody-decisions"></ul>
+  </article>
+</template>
+
+<template id="c-row-edit">
+  <form data-row-edit data-ref="form">
+    <div data-edit-fields data-ref="fields"></div>
+    <div data-code-editor data-ref="raw-wrap" hidden>
+      <pre aria-hidden="true" data-ref="raw-hl"></pre>
+      <textarea name="raw" rows="3" spellcheck="false" aria-label="Raw JSONL row array" data-ref="raw"></textarea>
+    </div>
+    <p data-edit-error role="alert" data-ref="error" hidden></p>
+    <div data-edit-actions>
+      <button type="submit" data-variant="primary">
+        <svg aria-hidden="true"><use href="#i-check" /></svg><span>Stage Edit</span>
+      </button>
+      <button type="button" data-ref="cancel">Cancel</button>
+      <button type="button" aria-pressed="false" data-raw-toggle data-ref="raw-toggle">Raw JSON</button>
+    </div>
+  </form>
+</template>
+
+<template id="c-edit-field">
+  <label data-edit-field>
+    <span data-ref="label">Field</span>
+    <input type="text" name="field" data-ref="input">
+  </label>
+</template>
+
+<template id="c-edit-select">
+  <label data-edit-field>
+    <span data-ref="label">Field</span>
+    <select name="field" data-ref="select"></select>
+  </label>
+</template>
+
+<template id="c-edit-opt">
+  <option data-ref="opt"></option>
+</template>

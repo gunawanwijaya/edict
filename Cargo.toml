@@ -1,14 +1,14 @@
 [workspace]
 resolver = "3"
-default-members = ["crates/edict", "crates/edict-mcp"]
-members = ["crates/edict", "crates/edict-mcp"]
+default-members = ["crates/exert", "crates/exert-mcp"]
+members = ["crates/exert", "crates/exert-mcp"]
 exclude = ["examples/rust"]
 
 [workspace.package]
 version = "0.4.0"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/gunawanwijaya/edict"
+repository = "https://github.com/gunawanwijaya/exert"
 
 [profile.release]
 opt-level = "z"

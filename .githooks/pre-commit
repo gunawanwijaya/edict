@@ -4,14 +4,14 @@ set -eu
 STAGED="$(git diff --cached --name-only)"
 [ -n "$STAGED" ] || exit 0
 
-if printf '%s\n' "$STAGED" | grep -qE '^(crates/edict-mcp/web/|scripts/|Makefile|Cargo\.toml)'; then
+if printf '%s\n' "$STAGED" | grep -qE '^(crates/exert-mcp/web/|scripts/|Makefile|Cargo\.toml)'; then
   echo "[pre-commit] Packing UI bundle into .cache/ui/..."
   make ui
 fi
 
-if printf '%s\n' "$STAGED" | grep -qE '^(\.edict\.jsonl|crates/edict-mcp/schemas/.*\.json)$'; then
-  echo "[pre-commit] Validating .edict.jsonl and schemas/*.json..."
-  for f in $(printf '%s\n' "$STAGED" | grep -E '^(\.edict\.jsonl|crates/edict-mcp/schemas/.*\.json)$'); do
+if printf '%s\n' "$STAGED" | grep -qE '^(\.exert\.jsonl|crates/exert-mcp/schemas/.*\.json)$'; then
+  echo "[pre-commit] Validating .exert.jsonl and schemas/*.json..."
+  for f in $(printf '%s\n' "$STAGED" | grep -E '^(\.exert\.jsonl|crates/exert-mcp/schemas/.*\.json)$'); do
     [ -f "$f" ] || continue
     if command -v jq >/dev/null 2>&1; then
       while IFS= read -r line; do
@@ -22,17 +22,17 @@ if printf '%s\n' "$STAGED" | grep -qE '^(\.edict\.jsonl|crates/edict-mcp/schemas
   done
 fi
 
-if printf '%s\n' "$STAGED" | grep -qE '^crates/edict-mcp/web/.*\.(m?js|css|html)$'; then
+if printf '%s\n' "$STAGED" | grep -qE '^crates/exert-mcp/web/.*\.(m?js|css|html)$'; then
   if command -v biome >/dev/null 2>&1; then
-    biome check --config-path crates/edict-mcp/web/biome.json crates/edict-mcp/web
+    biome check --config-path crates/exert-mcp/web/biome.json crates/exert-mcp/web
   elif [ -x ".cache/bin/biome" ]; then
-    .cache/bin/biome check --config-path crates/edict-mcp/web/biome.json crates/edict-mcp/web
+    .cache/bin/biome check --config-path crates/exert-mcp/web/biome.json crates/exert-mcp/web
   fi
 fi
 
-if printf '%s\n' "$STAGED" | grep -qE '^(crates/|\.edict\.jsonl|Cargo\.toml|Makefile)'; then
+if printf '%s\n' "$STAGED" | grep -qE '^(crates/|\.exert\.jsonl|Cargo\.toml|Makefile)'; then
   cargo fmt --all --check
-  if [ -x ./target/release-fast/edict-mcp ]; then
-    OTEL_EXPORTER_OTLP_ENDPOINT="" ./target/release-fast/edict-mcp check --ci >/dev/null
+  if [ -x ./target/release-fast/exert-mcp ]; then
+    OTEL_EXPORTER_OTLP_ENDPOINT="" ./target/release-fast/exert-mcp check --ci >/dev/null
   fi
 fi

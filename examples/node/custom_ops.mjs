@@ -17,7 +17,7 @@ const dec = new TextDecoder();
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const wasmPath = path.join(
   root,
-  "target/wasm32-unknown-unknown/release/edict.wasm"
+  "target/wasm32-unknown-unknown/release/exert.wasm"
 );
 
 let exportsRef = null;
@@ -52,13 +52,13 @@ function hostValidate(opP, opL, argP, argL, usrP, usrL) {
   return 404;
 }
 
-function callEdict(op, payloadBytes = new Uint8Array(0)) {
+function callExert(op, payloadBytes = new Uint8Array(0)) {
   const len = payloadBytes.length;
   const inPtr = len > 0 ? exportsRef.alloc(len) : 0;
   if (len > 0) {
     new Uint8Array(exportsRef.memory.buffer, inPtr, len).set(payloadBytes);
   }
-  const packed = BigInt.asUintN(64, exportsRef.edict_call(op, inPtr, len));
+  const packed = BigInt.asUintN(64, exportsRef.exert_call(op, inPtr, len));
   if (len > 0) exportsRef.dealloc(inPtr, len);
 
   const outPtr = Number(packed >> 32n);
@@ -72,13 +72,13 @@ function callEdict(op, payloadBytes = new Uint8Array(0)) {
 
 const wasmBytes = fs.readFileSync(wasmPath);
 const { instance } = await WebAssembly.instantiate(wasmBytes, {
-  edict: { host_validate: hostValidate },
+  exert: { host_validate: hostValidate },
 });
 exportsRef = instance.exports;
 
-console.log("WASM ABI version:", readU32LE(callEdict(OP_ABI_VERSION).body));
+console.log("WASM ABI version:", readU32LE(callExert(OP_ABI_VERSION).body));
 
-callEdict(OP_CLEAR);
+callExert(OP_CLEAR);
 
 const rules = `kind,id,on,op,args,edges,meta
 G,pkg.ver,1,js.semver_major,2,,
@@ -87,22 +87,22 @@ G,pkg.size_kb,1,within,1..250,,
 S,gate,1,release.verify,pkg.ver|pkg.manifest|pkg.size_kb,on_pass:publish,start=1
 S,publish,1,release.publish,,,
 `;
-callEdict(OP_AMEND, enc.encode(rules));
+callExert(OP_AMEND, enc.encode(rules));
 
 // Amend pkg.size_kb to 500 KB (creates H snapshot pkg.size_kb@1)
-callEdict(
+callExert(
   OP_AMEND,
   enc.encode("kind,id,op,args,decision\nG,pkg.size_kb,within,1..500,bundle bump\n")
 );
 
 const facts =
   'pkg.ver,2.4.1\npkg.manifest,"{""private"":false}"\npkg.size_kb,320\n';
-const batch = callEdict(OP_CHECK_BATCH, enc.encode(facts));
+const batch = callExert(OP_CHECK_BATCH, enc.encode(facts));
 console.log("batch code:", batch.code, "\n" + dec.decode(batch.body).trim());
 
-console.log("FSA start:", dec.decode(callEdict(OP_FSA_START).body));
+console.log("FSA start:", dec.decode(callExert(OP_FSA_START).body));
 
-const peek = callEdict(
+const peek = callExert(
   OP_PEEK,
   enc.encode(`kind,id,on,op\nS,publish,0,release.publish\n---\n${facts}`)
 );
@@ -110,11 +110,11 @@ console.log("peek:", dec.decode(peek.body));
 
 console.log(
   "step 1:",
-  dec.decode(callEdict(OP_FSA_STEP, enc.encode(`mutated=0\n${facts}`)).body)
+  dec.decode(callExert(OP_FSA_STEP, enc.encode(`mutated=0\n${facts}`)).body)
 );
 console.log(
   "step 2:",
-  dec.decode(callEdict(OP_FSA_STEP, enc.encode("mutated=0\n")).body)
+  dec.decode(callExert(OP_FSA_STEP, enc.encode("mutated=0\n")).body)
 );
 
-console.log("pruned history rows:", readU32LE(callEdict(OP_PRUNE_HISTORY).body));
+console.log("pruned history rows:", readU32LE(callExert(OP_PRUNE_HISTORY).body));

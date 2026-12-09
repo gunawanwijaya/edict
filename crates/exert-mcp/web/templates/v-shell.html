@@ -1,0 +1,123 @@
+<template id="v-shell">
+  <header>
+    <div data-group="brand">
+      <svg data-logo aria-hidden="true">
+        <use href="#i-exert-logo" />
+      </svg>
+      <div data-brand-stack>
+        <strong data-ref="project"></strong>
+        <span data-canon-line
+          ><code data-ref="canon-file"></code
+          ><output
+            data-dirty-dot
+            data-ref="dirty"
+            title="Uncommitted changes in git"
+            aria-label="Uncommitted changes in git"
+            hidden
+          ></output></span
+        >
+      </div>
+    </div>
+    <div data-group="actions">
+      <button
+        type="button"
+        role="switch"
+        aria-checked="false"
+        aria-label="Color-blind safe palette (Alt+C)"
+        title="Color-blind safe palette (Alt+C)"
+        data-switch
+        data-cvd-switch
+        data-ref="cvd-toggle"
+      >
+        <svg aria-hidden="true"><use href="#i-cvd" /></svg>
+        <span>CVD</span>
+        <span data-seg="off"
+          ><svg aria-hidden="true"><use href="#i-power-off" /></svg></span
+        >
+        <span data-seg="on"
+          ><svg aria-hidden="true"><use href="#i-power-on" /></svg></span
+        >
+      </button>
+      <fieldset aria-label="Theme" data-segmented="icon" data-ref="theme-group">
+        <button type="button" aria-pressed="false" aria-label="Light theme" title="Light" data-ref="theme-light">
+          <svg aria-hidden="true">
+            <use href="#i-sun" />
+          </svg>
+        </button>
+        <button type="button" aria-pressed="true" aria-label="System theme" title="System" data-ref="theme-auto">
+          <svg aria-hidden="true">
+            <use href="#i-system" />
+          </svg>
+        </button>
+        <button type="button" aria-pressed="false" aria-label="Dark theme" title="Dark" data-ref="theme-dark">
+          <svg aria-hidden="true">
+            <use href="#i-moon" />
+          </svg>
+        </button>
+      </fieldset>
+    </div>
+  </header>
+
+  <nav aria-label="Workbench sections" data-ref="tablist">
+    <button role="tab" aria-selected="true" data-active type="button" title="Overview (Alt+1)" data-ref="tab-overview">
+      <svg aria-hidden="true">
+        <use href="#i-layers" />
+      </svg><span>Overview</span>
+    </button>
+    <button role="tab" aria-selected="false" type="button" title="Agent Simulator (Alt+2)" data-ref="tab-sim">
+      <svg aria-hidden="true">
+        <use href="#i-terminal" />
+      </svg><span>Agent Simulator</span>
+    </button>
+    <output data-pill data-tab-mode data-ref="mode">mcp: ...</output>
+  </nav>
+
+  <main>
+    <aside role="status" data-ref="seed-banner" hidden>
+      <div data-seed-copy>
+        <strong data-ref="seed-title">No .exert-mcp.jsonl on disk yet.</strong>
+        <span data-ref="seed-desc">Starter presets detected for your stack are ready to stage.</span>
+      </div>
+      <button type="button" data-variant="primary" data-ref="seed-stage">
+        <svg aria-hidden="true">
+          <use href="#i-plus" />
+        </svg><span>Stage Starter Presets</span>
+      </button>
+    </aside>
+
+    <article data-ref="composer" hidden>
+      <div data-head>
+        <h2 data-ref="comp-title">Edit JSONL Row</h2>
+        <code data-ref="comp-loc"></code>
+      </div>
+      <form data-ref="comp-form">
+        <label
+          ><span>Row JSON Array (toggle 0=off, 1=on)</span><input
+            type="text"
+            name="raw_row"
+            spellcheck="false"
+            autocomplete="off"
+            data-ref="comp-input"
+          ></label
+        >
+        <div data-form-actions>
+          <button type="submit" data-variant="primary">
+            <svg aria-hidden="true">
+              <use href="#i-check" />
+            </svg><span>Stage Edit</span>
+          </button>
+          <button type="button" data-ref="comp-cancel">Cancel</button>
+        </div>
+      </form>
+    </article>
+    <section data-template="v-overview" data-ref="panel-overview"></section>
+    <section data-template="v-sim" data-ref="panel-sim" hidden></section>
+  </main>
+  <footer data-colophon>
+    <div><strong>exert-mcp</strong> <code data-ref="colophon-ver"></code></div>
+    <code data-ref="colophon-meta"></code>
+  </footer>
+  <button type="button" data-scroll-top data-ref="scroll-top" aria-label="Scroll to top" title="Scroll to top" hidden>
+    <svg aria-hidden="true"><use href="#i-arrow-up" /></svg>
+  </button>
+</template>

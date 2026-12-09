@@ -16,23 +16,23 @@ OP_FSA_STEP = 9
 OP_PEEK = 10
 
 
-def load_edict() -> ctypes.CDLL:
+def load_exert() -> ctypes.CDLL:
     root = pathlib.Path(__file__).resolve().parents[2]
-    ext = {"Darwin": "libedict.dylib", "Windows": "edict.dll"}.get(
-        platform.system(), "libedict.so"
+    ext = {"Darwin": "libexert.dylib", "Windows": "exert.dll"}.get(
+        platform.system(), "libexert.so"
     )
     lib = ctypes.CDLL(str(root / "target" / "release" / ext))
     lib.alloc.argtypes = [ctypes.c_size_t]
     lib.alloc.restype = ctypes.c_void_p
     lib.dealloc.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
     lib.dealloc.restype = None
-    lib.edict_call.argtypes = [
+    lib.exert_call.argtypes = [
         ctypes.c_uint32,
         ctypes.c_void_p,
         ctypes.c_size_t,
         ctypes.POINTER(ctypes.c_size_t),
     ]
-    lib.edict_call.restype = ctypes.c_void_p
+    lib.exert_call.restype = ctypes.c_void_p
     return lib
 
 
@@ -75,7 +75,7 @@ def call_op(lib: ctypes.CDLL, op: int, payload: bytes = b"") -> tuple[int, bytes
     if in_len:
         ctypes.memmove(in_ptr, payload, in_len)
     out_len = ctypes.c_size_t(0)
-    out_ptr = lib.edict_call(op, in_ptr, in_len, ctypes.byref(out_len))
+    out_ptr = lib.exert_call(op, in_ptr, in_len, ctypes.byref(out_len))
     if in_len:
         lib.dealloc(in_ptr, in_len)
     raw = ctypes.string_at(out_ptr, out_len.value)
@@ -85,9 +85,9 @@ def call_op(lib: ctypes.CDLL, op: int, payload: bytes = b"") -> tuple[int, bytes
 
 
 def main() -> None:
-    lib = load_edict()
-    lib.edict_set_validator.argtypes = [HOST_VALIDATE_CFUNC]
-    lib.edict_set_validator(py_custom_validator)
+    lib = load_exert()
+    lib.exert_set_validator.argtypes = [HOST_VALIDATE_CFUNC]
+    lib.exert_set_validator(py_custom_validator)
 
     _, ver = call_op(lib, OP_ABI_VERSION)
     print("ABI version:", struct.unpack("<I", ver)[0])

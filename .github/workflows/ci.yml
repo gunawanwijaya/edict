@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "0 3 * * 1"
 
 permissions:
   contents: read
@@ -17,8 +19,47 @@ env:
   NO_COLOR: "1"
 
 jobs:
-  edict:
-    name: edict (.edict.csv — core, no_std, wasm32, ffi)
+  freshness:
+    name: freshness (actions, cached tools, crates.io)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify latest GitHub Actions, cached tools & Cargo deps
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sh .github/scripts/check-freshness.sh
+
+  rustdoc:
+    name: rustdoc (exert & exert-mcp)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache Cargo & target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-rustdoc-${{ hashFiles('**/Cargo.lock', 'Makefile', 'crates/**') }}
+          restore-keys: |
+            ${{ runner.os }}-rustdoc-
+            ${{ runner.os }}-cargo-
+
+      - name: Build rustdoc with warnings denied
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: |
+          cargo doc --workspace --no-deps
+
+  exert:
+    name: exert (.exert.csv — core, no_std, wasm32, ffi)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -33,40 +74,37 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: ${{ runner.os }}-edict-${{ hashFiles('**/Cargo.lock', 'crates/edict/**') }}
+          key: ${{ runner.os }}-exert-${{ hashFiles('**/Cargo.lock', 'Makefile', 'crates/exert/**') }}
           restore-keys: |
-            ${{ runner.os }}-edict-
+            ${{ runner.os }}-exert-
             ${{ runner.os }}-cargo-
 
-      - name: Install wasm32 target & cargo-llvm-cov
+      - name: Install wasm32 target & pinned cargo-llvm-cov
         run: |
           rustup target add wasm32-unknown-unknown
           rustup component add llvm-tools-preview
-          if ! command -v cargo-llvm-cov >/dev/null 2>&1; then
-            mkdir -p ~/.cargo/bin
-            curl -fsSL "https://github.com/taiki-e/cargo-llvm-cov/releases/latest/download/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz" \
-              | tar -xzf - -C ~/.cargo/bin
-          fi
+          make ensure-llvm-cov
 
-      - name: Stage 1 — zero-dep bootstrap & quality gate (.edict.csv)
+      - name: Stage 1 — zero-dep bootstrap & quality gate (.exert.csv)
         run: |
-          deps=$(awk '/^\[dependencies\]/{f=1;next} /^\[/{f=0} f && /^[a-zA-Z0-9_-]+[[:space:]]*=/{c++} END{print c+0}' crates/edict/Cargo.toml)
+          mkdir -p target
+          deps=$(awk '/^\[dependencies\]/{f=1;next} /^\[/{f=0} f && /^[a-zA-Z0-9_-]+[[:space:]]*=/{c++} END{print c+0}' crates/exert/Cargo.toml)
           printf "id,on,op,args\ncore.deps,1,equal,0\n" > target/bare-ci.csv
-          printf "core.deps,%s\n" "$deps" | cargo run -q -p edict --no-default-features --features csv,cli -- target/bare-ci.csv
-          make quality edict
+          printf "core.deps,%s\n" "$deps" | cargo run -q -p exert --no-default-features --features csv,cli -- target/bare-ci.csv
+          make quality exert
           make build-ffi
 
       - name: Upload FFI & WASM artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: edict-core-linux-x86_64
+          name: exert-core-linux-x86_64
           path: |
-            target/release/libedict.so
-            target/wasm32-unknown-unknown/release/edict.wasm
+            target/release/libexert.so
+            target/wasm32-unknown-unknown/release/exert.wasm
           retention-days: 14
 
-  edict-mcp:
-    name: edict-mcp (.edict-mcp.jsonl — server, gates, 32/32 conformance)
+  exert-mcp:
+    name: exert-mcp (.exert-mcp.jsonl — server, gates, 32/32 conformance)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -82,46 +120,42 @@ jobs:
             ~/.cargo/git/db/
             .cache/
             target/
-          key: ${{ runner.os }}-edict-mcp-${{ hashFiles('**/Cargo.lock', 'crates/edict-mcp/**') }}
+          key: ${{ runner.os }}-exert-mcp-${{ hashFiles('**/Cargo.lock', 'Makefile', 'crates/exert-mcp/**') }}
           restore-keys: |
-            ${{ runner.os }}-edict-mcp-
+            ${{ runner.os }}-exert-mcp-
             ${{ runner.os }}-cargo-
 
-      - name: Install cargo-llvm-cov
+      - name: Install pinned cargo-llvm-cov
         run: |
           rustup component add llvm-tools-preview
-          if ! command -v cargo-llvm-cov >/dev/null 2>&1; then
-            mkdir -p ~/.cargo/bin
-            curl -fsSL "https://github.com/taiki-e/cargo-llvm-cov/releases/latest/download/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz" \
-              | tar -xzf - -C ~/.cargo/bin
-          fi
+          make ensure-llvm-cov
 
       - name: Pack UI, build release & run quality + 32/32 conformance
         run: |
           make ui
           make build-release
-          make quality edict-mcp
+          make quality exert-mcp
           make check-conformance
 
       - name: Negative fail-closed check & SHA-256
         run: |
-          if ./target/release/edict-mcp check --ci -f nonexistent.jsonl; then
+          if ./target/release/exert-mcp check --ci -f nonexistent.jsonl; then
             echo "ERROR: expected non-zero exit on missing canon file" >&2
             exit 1
           fi
-          (cd target/release && sha256sum edict-mcp > SHA256SUMS && cat SHA256SUMS)
+          (cd target/release && sha256sum exert-mcp > SHA256SUMS && cat SHA256SUMS)
 
-      - name: Upload edict-mcp binary & checksums
+      - name: Upload exert-mcp binary & checksums
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: edict-mcp-linux-x86_64
+          name: exert-mcp-linux-x86_64
           path: |
-            target/release/edict-mcp
+            target/release/exert-mcp
             target/release/SHA256SUMS
           retention-days: 14
 
-  edict-mcp-web:
-    name: edict-mcp-web (.edict-mcp-web.jsonl — UI laws, Biome, Node & CDP)
+  exert-mcp-web:
+    name: exert-mcp-web (.exert-mcp-web.jsonl — UI laws, Biome, Node & CDP)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -135,24 +169,20 @@ jobs:
             ~/.cargo/registry/cache/
             .cache/
             target/
-          key: ${{ runner.os }}-edict-mcp-web-${{ hashFiles('**/Cargo.lock', 'crates/edict-mcp/web/**') }}
+          key: ${{ runner.os }}-exert-mcp-web-${{ hashFiles('**/Cargo.lock', 'Makefile', 'crates/exert-mcp/web/**') }}
           restore-keys: |
-            ${{ runner.os }}-edict-mcp-web-
+            ${{ runner.os }}-exert-mcp-web-
             ${{ runner.os }}-cargo-
 
-      - name: Pack UI & enforce .edict-mcp-web.jsonl laws
+      - name: Pack UI & enforce .exert-mcp-web.jsonl laws
         run: |
           make ui
-          if [ ! -x "$GITHUB_WORKSPACE/.cache/bin/biome" ]; then
-            mkdir -p "$GITHUB_WORKSPACE/.cache/bin"
-            curl -fsSL "https://github.com/biomejs/biome/releases/download/@biomejs/biome@2.6.10/biome-linux-x64" -o "$GITHUB_WORKSPACE/.cache/bin/biome"
-            chmod +x "$GITHUB_WORKSPACE/.cache/bin/biome"
-          fi
-          "$GITHUB_WORKSPACE/.cache/bin/biome" check --config-path "$GITHUB_WORKSPACE/crates/edict-mcp/web/biome.json" "$GITHUB_WORKSPACE/crates/edict-mcp/web"
-          cargo run -q -p edict-mcp -- check .edict-mcp-web.jsonl --ci
+          make ensure-biome
+          "$GITHUB_WORKSPACE/.cache/bin/biome" check --config-path "$GITHUB_WORKSPACE/crates/exert-mcp/web/biome.json" "$GITHUB_WORKSPACE/crates/exert-mcp/web"
+          cargo run -q -p exert-mcp -- check .exert-mcp-web.jsonl --ci
 
       - name: Run Node & CDP dashboard tests
         run: |
-          cargo build -p edict-mcp
+          cargo build -p exert-mcp
           STRICT_BROWSER=1 CHROME_BIN="$(command -v google-chrome || command -v chromium || command -v chromium-browser)" \
-            node --test crates/edict-mcp/web/tests/*.test.mjs
+            node --test crates/exert-mcp/web/tests/*.test.mjs

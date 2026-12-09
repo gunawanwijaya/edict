@@ -1,0 +1,12 @@
+apiVersion: 1
+
+providers:
+  - name: exert
+    orgId: 1
+    folder: Exert
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /otel-lgtm/grafana/conf/provisioning/dashboards/exert
+      foldersFromFilesStructure: false

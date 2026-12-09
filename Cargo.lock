@@ -109,15 +109,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "edict"
+name = "exert"
 version = "0.4.0"
 
 [[package]]
-name = "edict-mcp"
+name = "exert-mcp"
 version = "0.4.0"
 dependencies = [
  "ctrlc",
- "edict",
+ "exert",
  "ignore",
  "regex",
  "serde",

@@ -248,7 +248,7 @@ check_tool "K6_VER"       "grafana/k6"             || FAIL=1
 check_tool "LLVM_COV_VER" "taiki-e/cargo-llvm-cov" || FAIL=1
 
 echo "==> [3/3] Checking Cargo dependencies against crates.io..."
-LOCK_UPDATES="$(cargo update --workspace --dry-run 2>&1 | grep -E 'Updating ' || true)"
+LOCK_UPDATES="$(cargo update --workspace --dry-run 2>&1 | grep -E 'Updating .* -> v' || true)"
 if [ -n "$LOCK_UPDATES" ]; then
   echo "[STALE CARGO.LOCK] Compatible semver updates available (run 'cargo update'):" >&2
   printf '%s\n' "$LOCK_UPDATES" >&2
